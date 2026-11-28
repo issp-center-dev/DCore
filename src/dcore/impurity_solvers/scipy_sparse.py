@@ -136,6 +136,13 @@ class ScipySolver(SolverBase):
             'gpu': bool(gpu),
             'eigh_driver': eigh_driver,
         }
+
+        # two-particle quantities (set by calc_Xloc_ph / calc_Xloc_ph_sparse)
+        for key in ['g2_mode', 'g2_num_wf', 'g2_num_wb', 'g2_file_freqs', 'chiloc_num_wb']:
+            if params_kw.get(key, None) is not None:
+                params_solver[key] = params_kw[key]
+        params_solver['g2_weight_threshold'] = params_kw.get('g2_weight_threshold', 1e-10)
+        params_solver['g2_max_block_dim'] = params_kw.get('g2_max_block_dim', 5000)
         # (*) TypeError: Object of type int64 is not JSON serializable
 
         with open(file_input, "w") as f:
@@ -187,7 +194,7 @@ class ScipySolver(SolverBase):
         print("\nSolving the impurity problem...")
         with open('./stdout.log', 'w') as output_f:
             # launch_mpi_subprocesses(mpirun_command, [exec_path, file_input], output_f)
-            launch_mpi_subprocesses("", ["python3", exec_path, file_input], output_f)
+            launch_mpi_subprocesses("", [sys.executable, exec_path, file_input], output_f)
 
         print("\nFinish impurity problem")
 
@@ -245,6 +252,69 @@ class ScipySolver(SolverBase):
                 g0_imp[block].data[:, o1, o2] = g0_full[block].data[:, o1, o2]
 
         self._Sigma_iw << inverse(g0_imp) - inverse(self._Gimp_iw)
+
+    @staticmethod
+    def _g2_params(params_kw):
+        params = dict(params_kw)
+        # The disconnected part of X_loc is subtracted using Gimp in dcore_bse.
+        # Use the same Boltzmann-weight cutoff for Gimp as for X_loc unless specified.
+        params.setdefault('g2_weight_threshold', 1e-10)
+        params.setdefault('weight_threshold', params['g2_weight_threshold'])
+        return params
+
+    @staticmethod
+    def _load_dict(name):
+        keys = numpy.load(name + "_keys.npy")
+        data = numpy.load(name + ".npy")
+        return {tuple(int(i) for i in k): data[n] for n, k in enumerate(keys)}
+
+    def calc_Xloc_ph(self, rot, mpirun_command, num_wf, num_wb, params_kw, only_chiloc):
+        """
+        Compute local G2 in p-h channel by exact diagonalization (Lehmann representation)
+
+        For details, see SolverBase.calc_Xloc_ph.
+        X_loc includes the disconnected part, as in the pomerol solver.
+        """
+        params = self._g2_params(params_kw)
+        if only_chiloc:
+            print("\n Calc only chi_loc (X_loc is not computed)\n")
+            params['g2_mode'] = None
+        else:
+            params['g2_mode'] = 'box'
+            params['g2_num_wf'] = num_wf
+            params['g2_num_wb'] = num_wb
+        params['chiloc_num_wb'] = num_wb
+
+        self.solve(rot, mpirun_command, params)
+
+        xloc = None if only_chiloc else self._load_dict("xloc")
+        chiloc = self._load_dict("chiloc") if num_wb > 0 else None
+        return xloc, chiloc
+
+    def calc_Xloc_ph_sparse(self, rot, mpirun_command, wsample_ph, num_wb, params_kw):
+        """
+        Compute X_loc(m, n, n') in p-h channel only for specified frequency points
+        and chi_loc (if num_wb > 0)
+
+        For details, see SolverBase.calc_Xloc_ph_sparse.
+        wsample_ph = (wf1, wf2, wb): fermionic/bosonic frequencies indexed by odd/even integers.
+        """
+        wf1, wf2, wb = (numpy.asarray(w, dtype=int) for w in wsample_ph)
+        assert numpy.all(wf1 % 2 == 1) and numpy.all(wf2 % 2 == 1) and numpy.all(wb % 2 == 0)
+        file_freqs = os.path.abspath("freqs_g2.npy")
+        # (wb, wf1, wf2) in Matsubara indices: nu = (2n+1)pi/beta, Omega = 2m pi/beta
+        numpy.save(file_freqs, numpy.array([wb // 2, wf1 // 2, wf2 // 2]))
+
+        params = self._g2_params(params_kw)
+        params['g2_mode'] = 'sparse'
+        params['g2_file_freqs'] = file_freqs
+        params['chiloc_num_wb'] = num_wb
+
+        self.solve(rot, mpirun_command, params)
+
+        xloc = self._load_dict("xloc")
+        chiloc = self._load_dict("chiloc") if num_wb > 0 else None
+        return xloc, chiloc
 
     def name(self):
         return "scipy/sparse"
