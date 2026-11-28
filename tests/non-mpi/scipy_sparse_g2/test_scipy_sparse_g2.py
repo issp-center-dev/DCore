@@ -165,6 +165,16 @@ def test_lehmann_vs_brute_force():
         assert np.abs(flat - ref).max() < 1e-12
         assert np.abs(box - ref).max() < 1e-12
 
+        if (p, q, r, t) != (0, 0, 1, 1):
+            continue
+        # many small chunks of pairs give the same result
+        flat_c = four_point_gf(s['eig'], ops, freqs, weight_threshold=0, max_elements=50)
+        box_c = four_point_gf_box(s['eig'], ops, [(-1, 0, 0), (1, 0, 1), (0, -1, -1)],
+                                  2 * np.arange(-nwf, nwf) + 1, 2 * np.arange(-nwf, nwf) + 1,
+                                  2 * np.arange(nwb), weight_threshold=0, max_elements=50).ravel()
+        assert np.abs(flat_c - ref).max() < 1e-12
+        assert np.abs(box_c - ref).max() < 1e-12
+
 
 # ---------------------------------------------------------------------------
 # U = 0: Wick's theorem

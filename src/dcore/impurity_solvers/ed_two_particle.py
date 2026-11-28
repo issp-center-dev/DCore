@@ -135,6 +135,22 @@ def _perm_sign(p):
 # --------------------------------------------------------------------------
 # Pair contribution
 
+class _PairME(object):
+    """
+    Products of the two matrix elements adjacent to an outer node m, for pairs (i, j):
+        M[p, m] = Lmat[i_p, m] * Rmat[m, j_p]
+    Only the rows of selected pairs are formed (no dense (n_i, n_j, n_m) array).
+    """
+
+    def __init__(self, Lmat, Rmat):
+        self.Lmat = Lmat
+        self.Rmat = Rmat
+        self.n_m = Lmat.shape[1]
+
+    def rows(self, ii, jj):
+        return self.Lmat[ii, :] * self.Rmat[:, jj].T
+
+
 def _pair_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
                        Om, node_i, node_j, node_m1, node_m2,
                        weight_threshold, pf_threshold, max_elements, pairs=None):
@@ -146,8 +162,8 @@ def _pair_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
     ----------
     E_i, E_j, E_m1, E_m2 : energies of states at the nodes (shifted so that min E = 0 is not required)
     w_i, w_j : Boltzmann weights of states at node_i and node_j (normalized)
-    M1 : (n_i, n_j, n_m1) products of the two matrix elements adjacent to the outer node m1
-    M2 : (n_i, n_j, n_m2) same for m2
+    M1 : _PairME, products of the two matrix elements adjacent to the outer node m1
+    M2 : _PairME, same for m2
     Om : (4, n_grid) integer partial sums of Matsubara indices at each node (Om[0] = 0)
     pairs : optional (pi_idx, pj_idx) to restrict the pairs (weight_threshold is then ignored)
     """
@@ -194,12 +210,14 @@ def _pair_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
         bos_zero = (f_lk == 0)
 
         n_pair = ii.size
-        chunk = max(1, int(max_elements // max(n_grid, 1)))
+        n_uniq = max(u.size for u in uniq.values())
+        chunk = max(1, int(min(max_elements // max(n_grid, 1),
+                               max_elements // max(max(M1.n_m, M2.n_m) * n_uniq, 1))))
         for start in range(0, n_pair, chunk):
             sl = slice(start, min(start + chunk, n_pair))
             Ek_c, El_c, wk_c = Ek[sl], El[sl], wk[sl]
-            M1_c = M1[ii[sl], jj[sl], :]   # (p, n_m1)
-            M2_c = M2[ii[sl], jj[sl], :]   # (p, n_m2)
+            M1_c = M1.rows(ii[sl], jj[sl])   # (p, n_m1)
+            M2_c = M2.rows(ii[sl], jj[sl])   # (p, n_m2)
 
             def s_unique(M, E_m, E_ref, z_int):
                 # sum_m M[p, m] / (E_m - E_ref[p] + i pi/beta z)
@@ -270,14 +288,35 @@ def _box_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
     pib = np.pi / beta
 
     wmax = np.maximum(w_i[:, None], w_j[None, :])
-    pi_idx, pj_idx = np.nonzero(wmax > weight_threshold)
-    n_pair = pi_idx.size
-    if n_pair == 0:
+    pi_all, pj_all = np.nonzero(wmax > weight_threshold)
+    n_pair_all = pi_all.size
+    if n_pair_all == 0:
         return result
+    # bound the size of temporary arrays: (pairs, n_om, n_var), (pairs, n_m, n_z), (pairs, n_h)
+    n_z = n_om * max(n_var)
+    n_h = n_om * (n_var[0] + n_var[1])
+    chunk = max(1, int(max_elements // max(n_z * max(M1.n_m, M2.n_m, 8), n_h, 1)))
+    for start in range(0, n_pair_all, chunk):
+        pi_idx = pi_all[start:start + chunk]
+        pj_idx = pj_all[start:start + chunk]
+        _box_chunk(result, beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
+                   L, node_i, node_j, node_m1, node_m2, m_var, m_om,
+                   weight_threshold, pf_threshold, max_elements, pi_idx, pj_idx)
+
+    return result
+
+
+def _box_chunk(result, beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
+               L, node_i, node_j, node_m1, node_m2, m_var, m_om,
+               weight_threshold, pf_threshold, max_elements, pi_idx, pj_idx):
+    """Add the contribution of the pairs (pi_idx, pj_idx) to result (see _box_contribution)."""
+    n_om = m_om.size
+    n_var = (m_var[0].size, m_var[1].size)
+    pib = np.pi / beta
     Ei, Ej = E_i[pi_idx], E_j[pj_idx]
     wi, wj = w_i[pi_idx], w_j[pj_idx]
-    M1p = M1[pi_idx, pj_idx, :]
-    M2p = M2[pi_idx, pj_idx, :]
+    M1p = M1.rows(pi_idx, pj_idx)
+    M2p = M2.rows(pi_idx, pj_idx)
     near = np.abs(Ei - Ej) < pf_threshold
 
     def form(u, v):
@@ -434,13 +473,13 @@ def four_point_gf_box(eig, ops, forms, m_nu, m_nup, m_om,
         f = forms[list(perm), :]
         L = np.array([np.zeros(3, dtype=np.int64), f[0], f[0] + f[1], f[0] + f[1] + f[2]])
         for Ba, Bb, Bc, Bd, O1m, O2m, O3m, A4m in _block_cycles(eig, ops, perm):
-            M_b = np.einsum('ab,bc->acb', O1m, O2m)
-            M_d = np.einsum('cd,da->acd', O3m, A4m)
+            M_b = _PairME(O1m, O2m)          # [a, c; b] = O1[a, b] O2[b, c]
+            M_d = _PairME(A4m.T, O3m.T)      # [a, c; d] = O3[c, d] A4[d, a]
             result += sgn * _box_contribution(
                 beta, +1, E[Ba], E[Bc], W[Ba], W[Bc], E[Bb], E[Bd], M_b, M_d,
                 L, 0, 2, 1, 3, m_var, m_om, weight_threshold, pf_threshold, max_elements)
-            M_a = np.einsum('da,ab->bda', A4m, O1m)
-            M_c = np.einsum('bc,cd->bdc', O2m, O3m)
+            M_a = _PairME(O1m.T, A4m.T)      # [b, d; a] = A4[d, a] O1[a, b]
+            M_c = _PairME(O2m, O3m)          # [b, d; c] = O2[b, c] O3[c, d]
             result += sgn * _box_contribution(
                 beta, -1, E[Bb], E[Bd], W[Bb], W[Bd], E[Ba], E[Bc], M_a, M_c,
                 L, 1, 3, 0, 2, m_var, m_om, weight_threshold, pf_threshold, max_elements)
@@ -489,15 +528,15 @@ def four_point_gf(eig, ops, freqs, weight_threshold=1e-10, pf_threshold=1e-4, ma
 
         for Ba, Bb, Bc, Bd, O1m, O2m, O3m, A4m in _block_cycles(eig, ops, perm):
             # pair (a, c), outer (b, d)
-            M_b = np.einsum('ab,bc->acb', O1m, O2m)
-            M_d = np.einsum('cd,da->acd', O3m, A4m)
+            M_b = _PairME(O1m, O2m)          # [a, c; b] = O1[a, b] O2[b, c]
+            M_d = _PairME(A4m.T, O3m.T)      # [a, c; d] = O3[c, d] A4[d, a]
             result += sgn * _pair_contribution(
                 beta, +1, E[Ba], E[Bc], W[Ba], W[Bc], E[Bb], E[Bd], M_b, M_d,
                 Om, 0, 2, 1, 3, weight_threshold, pf_threshold, max_elements)
 
             # pair (b, d), outer (a, c)
-            M_a = np.einsum('da,ab->bda', A4m, O1m)
-            M_c = np.einsum('bc,cd->bdc', O2m, O3m)
+            M_a = _PairME(O1m.T, A4m.T)      # [b, d; a] = A4[d, a] O1[a, b]
+            M_c = _PairME(O2m, O3m)          # [b, d; c] = O2[b, c] O3[c, d]
             result += sgn * _pair_contribution(
                 beta, -1, E[Bb], E[Bd], W[Bb], W[Bd], E[Ba], E[Bc], M_a, M_c,
                 Om, 1, 3, 0, 2, weight_threshold, pf_threshold, max_elements)

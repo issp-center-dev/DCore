@@ -258,8 +258,11 @@ class ScipySolver(SolverBase):
         params = dict(params_kw)
         # The disconnected part of X_loc is subtracted using Gimp in dcore_bse.
         # Use the same Boltzmann-weight cutoff for Gimp as for X_loc unless specified.
+        # Sectors are selected ('auto') with weight_threshold; it must not be looser
+        # than g2_weight_threshold, otherwise thermal sectors may be missing.
         params.setdefault('g2_weight_threshold', 1e-10)
-        params.setdefault('weight_threshold', params['g2_weight_threshold'])
+        params['weight_threshold'] = min(params.get('weight_threshold', params['g2_weight_threshold']),
+                                         params['g2_weight_threshold'])
         return params
 
     @staticmethod
@@ -297,7 +300,11 @@ class ScipySolver(SolverBase):
         and chi_loc (if num_wb > 0)
 
         For details, see SolverBase.calc_Xloc_ph_sparse.
-        wsample_ph = (wf1, wf2, wb): fermionic/bosonic frequencies indexed by odd/even integers.
+        wsample_ph = (wf1, wf2, wb): three integer arrays of the same length N.
+            Fermionic/bosonic frequencies are indexed by odd/even integers,
+            i.e., nu = pi * wf1 / beta, Omega = pi * wb / beta
+            (the same convention as PomerolSolver.calc_G2loc_ph_sparse).
+        Returns dicts whose values are arrays of shape (N,) [X_loc] and (num_wb,) [chi_loc].
         """
         wf1, wf2, wb = (numpy.asarray(w, dtype=int) for w in wsample_ph)
         assert numpy.all(wf1 % 2 == 1) and numpy.all(wf2 % 2 == 1) and numpy.all(wb % 2 == 0)
