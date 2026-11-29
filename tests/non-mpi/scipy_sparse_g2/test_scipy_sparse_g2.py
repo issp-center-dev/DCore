@@ -380,7 +380,7 @@ def test_solver_noninteracting(tmp_path, monkeypatch):
     nwf, nwb = 5, 3
     sol = _make_solver(U=0.0, n_bath=2)
     params = {'n_bath': 2, 'fit_gtol': 1e-8, 'g2_weight_threshold': 1e-14}
-    X, chi = sol.calc_Xloc_ph(None, "", nwf, nwb, params, False)
+    X, chi = sol.calc_Xloc_ph(None, "", nwf, nwb, params)
     assert len(X) == 6 and len(chi) == 6
     G = sol.get_Gimp_iw()
     g = {0: G['up'].data[:, 0, 0], 1: G['down'].data[:, 0, 0]}
@@ -405,7 +405,7 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     beta = 5.0
     sol = _make_solver(U=2.0, n_bath=n_bath, beta=beta)
     params = {'n_bath': n_bath, 'fit_gtol': 1e-8}
-    X, chi = sol.calc_Xloc_ph(None, "", nwf, nwb, params, False)
+    X, chi = sol.calc_Xloc_ph(None, "", nwf, nwb, params)
 
     h0_full = np.load("h0.in.npy").real
     umat = np.load("umat.in.npy").real
@@ -418,12 +418,20 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
         assert np.abs(chi[k] - chi_ref[k]).max() < 1e-9
 
     # only chi_loc
-    X2, chi2 = sol.calc_Xloc_ph(None, "", nwf, nwb, params, True)
+    X2, chi2 = sol.calc_Xloc_ph(None, "", nwf, nwb, dict(params, only_chiloc=True))
     assert X2 is None
     h0_2 = np.load("h0.in.npy").real
     if np.allclose(h0_2, h0_full):   # bath fitting may differ slightly between runs
         for k in keys:
             assert np.abs(chi2[k] - chi_ref[k]).max() < 1e-9
+
+    # old calling convention (only_chiloc as the 6th positional argument)
+    X4, chi4 = sol.calc_Xloc_ph(None, "", nwf, nwb, params, True)
+    assert X4 is None and set(chi4) == set(keys)
+
+    # chi_loc not requested ([bse] save_chiloc = False)
+    X3, chi3 = sol.calc_Xloc_ph(None, "", nwf, nwb, dict(params, save_chiloc='False'))
+    assert chi3 is None and set(X3) == set(keys)
 
     # sparse sampling: (wf1, wf2, wb) indexed by odd/even integers
     rng = np.random.default_rng(1)

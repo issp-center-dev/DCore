@@ -28,6 +28,7 @@ from dcore._dispatcher import *
 
 from ..tools import make_block_gf, launch_mpi_subprocesses, extract_H0, extract_bath_params, expand_path
 from .base import SolverBase
+from ..program_options import parse_save_chiloc
 from .pomerol import assign_from_numpy_array
 
 
@@ -305,13 +306,22 @@ class ScipySolver(SolverBase):
         data = numpy.load(name + ".npy")
         return {tuple(int(i) for i in k): data[n] for n, k in enumerate(keys)}
 
-    def calc_Xloc_ph(self, rot, mpirun_command, num_wf, num_wb, params_kw, only_chiloc):
+    def calc_Xloc_ph(self, rot, mpirun_command, num_wf, num_wb, params_kw, only_chiloc=None):
         """
         Compute local G2 in p-h channel by exact diagonalization (Lehmann representation)
 
         For details, see SolverBase.calc_Xloc_ph.
         X_loc includes the disconnected part, as in the pomerol solver.
+        params_kw may contain 'only_chiloc' (bool, default False) and
+        'save_chiloc' ('default', 'True' or 'False'; 'default' means True).
+        The optional argument only_chiloc, if given, overrides params_kw['only_chiloc']
+        (for callers that pass it as the 6th positional argument, e.g. dcore_chiq of ChiQ).
         """
+        if only_chiloc is None:
+            only_chiloc = params_kw.get('only_chiloc', False)
+        only_chiloc = bool(only_chiloc)
+        save_chiloc = parse_save_chiloc(params_kw.get('save_chiloc', 'default'), default=True)
+
         params = self._g2_params(params_kw)
         if only_chiloc:
             print("\n Calc only chi_loc (X_loc is not computed)\n")
@@ -320,12 +330,13 @@ class ScipySolver(SolverBase):
             params['g2_mode'] = 'box'
             params['g2_num_wf'] = num_wf
             params['g2_num_wb'] = num_wb
-        params['chiloc_num_wb'] = num_wb
+        compute_chiloc = (save_chiloc or only_chiloc) and num_wb > 0
+        params['chiloc_num_wb'] = num_wb if compute_chiloc else 0
 
         self.solve(rot, mpirun_command, params)
 
         xloc = None if only_chiloc else self._load_dict("xloc")
-        chiloc = self._load_dict("chiloc") if num_wb > 0 else None
+        chiloc = self._load_dict("chiloc") if compute_chiloc else None
         return xloc, chiloc
 
     def calc_Xloc_ph_sparse(self, rot, mpirun_command, wsample_ph, num_wb, params_kw):
