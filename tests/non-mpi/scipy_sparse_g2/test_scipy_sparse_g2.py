@@ -437,3 +437,15 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     for k in keys:
         assert Xs[k].shape == (20,)
         assert np.abs(Xs[k] - Xs_ref[k]).max() < 1e-9
+
+
+def test_blas_env(monkeypatch):
+    from dcore.impurity_solvers.scipy_sparse import blas_env
+    monkeypatch.delenv('OMP_NUM_THREADS', raising=False)
+    n = int(blas_env()['OMP_NUM_THREADS'])
+    assert 1 <= n <= 4
+    assert blas_env(max_threads=1)['OMP_NUM_THREADS'] == '1'
+    assert blas_env(omp_num_threads=3)['OMP_NUM_THREADS'] == '3'
+    monkeypatch.setenv('OMP_NUM_THREADS', '7')
+    assert blas_env()['OMP_NUM_THREADS'] == '7'
+    assert blas_env(omp_num_threads=2)['OMP_NUM_THREADS'] == '2'

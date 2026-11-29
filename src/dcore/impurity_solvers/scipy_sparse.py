@@ -31,6 +31,37 @@ from .base import SolverBase
 from .pomerol import assign_from_numpy_array
 
 
+# Default upper limit of the number of BLAS threads of the solver subprocess (see blas_env)
+DEFAULT_MAX_BLAS_THREADS = 4
+
+
+def blas_env(omp_num_threads=None, max_threads=DEFAULT_MAX_BLAS_THREADS):
+    """
+    Environment for the solver subprocess with OMP_NUM_THREADS set.
+
+    The dense diagonalization (scipy.linalg.eigh) uses a multithreaded BLAS/LAPACK.
+    When the cores are shared with other jobs, a BLAS using all cores can be slowed
+    down by orders of magnitude (observed with OpenBLAS on a loaded 12-core node:
+    14 s with 12 threads vs 0.15 s with 4 threads for a 924-dim. matrix),
+    while more than a few threads give only a small gain on an idle node.
+
+    OMP_NUM_THREADS: omp_num_threads (argument) > OMP_NUM_THREADS in the environment
+                     > min(available cores, max_threads).
+    Library-specific variables such as OPENBLAS_NUM_THREADS or MKL_NUM_THREADS, if set,
+    take precedence in the respective library and are not changed.
+    """
+    env = dict(os.environ)
+    if omp_num_threads is not None:
+        env['OMP_NUM_THREADS'] = str(int(omp_num_threads))
+    elif 'OMP_NUM_THREADS' not in env:
+        try:
+            n_cores = len(os.sched_getaffinity(0))
+        except AttributeError:
+            n_cores = os.cpu_count() or 1
+        env['OMP_NUM_THREADS'] = str(max(1, min(n_cores, max_threads)))
+    return env
+
+
 class ScipySolver(SolverBase):
 
     def __init__(self, beta, gf_struct, u_mat, n_iw=1025):
@@ -90,6 +121,7 @@ class ScipySolver(SolverBase):
         gpu = params_kw.get('gpu', False)
         # Hidden option: LAPACK driver for the CPU full diagonalization (scipy.linalg.eigh).
         eigh_driver = params_kw.get('eigh_driver', 'evr')
+        omp_num_threads = params_kw.get('omp_num_threads', None)
 
         # convert particle_numbers to a list
         particle_numbers_in = params_kw.get('particle_numbers', 'auto')
@@ -194,7 +226,9 @@ class ScipySolver(SolverBase):
         print("\nSolving the impurity problem...")
         with open('./stdout.log', 'w') as output_f:
             # launch_mpi_subprocesses(mpirun_command, [exec_path, file_input], output_f)
-            launch_mpi_subprocesses("", [sys.executable, exec_path, file_input], output_f)
+            env = blas_env(omp_num_threads)
+            print(f"  OMP_NUM_THREADS={env['OMP_NUM_THREADS']}")
+            launch_mpi_subprocesses("", [sys.executable, exec_path, file_input], output_f, env=env)
 
         print("\nFinish impurity problem")
 
