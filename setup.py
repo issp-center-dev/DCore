@@ -51,9 +51,7 @@ setup(
         'h5py!=2.10.0; python_version<"3.9"',
         'h5py>=3.11; python_version>="3.9"',  # h5py>=3.11 supports NumPy 2
         'toml>=0.10',
-        # dcorelib 1.0.0 dropped `__version__` and reorganized the API that
-        # dcore._dispatcher imports, so it is not yet compatible. Pin to 0.9.x.
-        'dcorelib>=0.9.7,<1',
+        'dcorelib>=0.9.7',
         'sympy',
         'cvxpy'
         ],
