@@ -32,6 +32,8 @@ def omp_env(n_parallel, omp_num_threads=None):
     """
     env = dict(os.environ)
     if omp_num_threads is not None:
+        if int(omp_num_threads) < 1:
+            raise ValueError("omp_num_threads must be a positive integer, got {}".format(omp_num_threads))
         env['OMP_NUM_THREADS'] = str(int(omp_num_threads))
     elif 'OMP_NUM_THREADS' not in env and n_parallel is not None:
         env['OMP_NUM_THREADS'] = str(max(1, available_cores() // max(1, int(n_parallel))))

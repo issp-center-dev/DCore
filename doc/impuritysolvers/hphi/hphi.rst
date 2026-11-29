@@ -87,7 +87,10 @@ Notes
   or by the environment variable ``OMP_NUM_THREADS``. ``OMP_WAIT_POLICY`` is set
   to ``PASSIVE`` unless it is given in the environment. Without these settings,
   the cores are oversubscribed and the calculation can become slower by orders
-  of magnitude, in particular on a node shared with other jobs.
+  of magnitude, in particular on a node shared with other jobs. The settings
+  are passed to the MPI launcher through its environment; when the ranks run on
+  other nodes, the launcher must forward them (e.g. ``mpirun -x OMP_NUM_THREADS
+  -x OMP_WAIT_POLICY`` with Open MPI).
 
 
 Choosing exct (degenerate ground states)

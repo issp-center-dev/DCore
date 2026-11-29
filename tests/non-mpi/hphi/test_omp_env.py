@@ -19,6 +19,8 @@
 import os
 from concurrent.futures import ProcessPoolExecutor
 
+import pytest
+
 from dcore.impurity_solvers.hphi_spectrum import omp_env, available_cores, _set_environ
 
 
@@ -40,6 +42,8 @@ def test_omp_env(monkeypatch):
     # the solver parameter has the highest priority
     assert omp_env(2, omp_num_threads=5)['OMP_NUM_THREADS'] == '5'
     assert omp_env(None, omp_num_threads=5)['OMP_NUM_THREADS'] == '5'
+    with pytest.raises(ValueError):
+        omp_env(2, omp_num_threads=0)
 
 
 def _get_omp_num_threads(_):
