@@ -419,6 +419,8 @@ def main():
     if eigen_solver not in eigsolver:
         raise ValueError(f"Invalid eigen_solver: {eigen_solver}")
 
+    if gf_solver == 'tfqmr' and gf_solver not in spsolver:
+        raise ValueError("gf_solver='tfqmr' requires SciPy >= 1.8 (installed: {})".format(scipy.__version__))
     if gf_solver not in spsolver:
         raise ValueError(f"Invalid gf_solver: {gf_solver}")
 
