@@ -17,6 +17,9 @@
 #
 
 import numpy as np
+
+# numpy.trapz was removed in NumPy 2.4; numpy.trapezoid is available from NumPy 2.0
+_trapezoid = getattr(np, "trapezoid", None) or np.trapz
 from scipy.stats import norm
 
 def _get_matsubara_frequencies_fermionic(n_matsubara, beta):
@@ -24,7 +27,7 @@ def _get_matsubara_frequencies_fermionic(n_matsubara, beta):
 
 def _calc_gf_matsubara(energies_dos, dos, beta, n_matsubara):
     matsubara_freq = _get_matsubara_frequencies_fermionic(n_matsubara, beta)
-    integrate = lambda wn : np.trapz(y=dos / (1.0j * wn - energies_dos), x=energies_dos)
+    integrate = lambda wn : _trapezoid(y=dos / (1.0j * wn - energies_dos), x=energies_dos)
     gf_matsubara = np.vectorize(integrate)(matsubara_freq)
     return matsubara_freq, gf_matsubara
 
@@ -67,7 +70,7 @@ def test_calc_gf_tau_nontrivial():
 
     energies_real = np.linspace(-5, 5, num=1000)
     dos = _get_dos_semicircular(energies_real, 4)
-    dos_integrated = np.trapz(dos, energies_real)
+    dos_integrated = _trapezoid(dos, energies_real)
     assert np.allclose(dos_integrated, 1, atol=1e-13)
 
     ntau = 11
@@ -95,7 +98,7 @@ def test_calc_gf_tau_from_gf_matsubara():
 
     energies_real = np.linspace(-5, 5, num=1000)
     dos = _get_dos_semicircular(energies_real, 4)
-    dos_integrated = np.trapz(dos, energies_real)
+    dos_integrated = _trapezoid(dos, energies_real)
     assert np.allclose(dos_integrated, 1, atol=1e-13)
 
     ntau = 11
@@ -196,7 +199,7 @@ def test_solveProblem():
     rho_prime, gf_tau_fit, chi2 = _solveProblem(delta_energy, U, S, Vt, gf_tau, b_test, lambd, verbose=False)
     rho = np.dot(Vt.T, rho_prime)
 
-    d_bhatt = np.trapz(y=np.sqrt(np.multiply(rho, dos)), x=energies_extract)
+    d_bhatt = _trapezoid(y=np.sqrt(np.multiply(rho, dos)), x=energies_extract)
     assert np.allclose(d_bhatt, 1.0, atol=1e-2)
     assert np.allclose(gf_tau_fit, gf_tau, rtol=1e-3)
     assert np.allclose(chi2, 3.4763690885418575e-06, atol=1e-5)
@@ -250,7 +253,7 @@ def test_get_single_continuation():
 
     energies_dos = np.linspace(-5, 5, num=1000)
     dos = _get_dos_semicircular(energies_dos, 4)
-    dos_integrated = np.trapz(dos, energies_dos)
+    dos_integrated = _trapezoid(dos, energies_dos)
     assert np.allclose(dos_integrated, 1, atol=1e-13)
 
     matsubara_freq, gf_wn = _calc_gf_matsubara(energies_dos, dos, beta, n_matsubara)
@@ -282,7 +285,7 @@ def test_get_multiple_continuations():
 
     energies_dos = np.linspace(-5, 5, num=1000)
     dos = _get_dos_semicircular(energies_dos, 4)
-    dos_integrated = np.trapz(dos, energies_dos)
+    dos_integrated = _trapezoid(dos, energies_dos)
     assert np.allclose(dos_integrated, 1, atol=1e-13)
 
     matsubara_freq, gf_wn = _calc_gf_matsubara(energies_dos, dos, beta, n_matsubara)
