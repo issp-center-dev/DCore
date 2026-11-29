@@ -167,12 +167,15 @@ def test_lehmann_vs_brute_force():
 
         if (p, q, r, t) != (0, 0, 1, 1):
             continue
-        # many small chunks of pairs give the same result
-        flat_c = four_point_gf(s['eig'], ops, freqs, weight_threshold=0, max_elements=50)
-        box_c = four_point_gf_box(s['eig'], ops, [(-1, 0, 0), (1, 0, 1), (0, -1, -1)],
-                                  2 * np.arange(-nwf, nwf) + 1, 2 * np.arange(-nwf, nwf) + 1,
-                                  2 * np.arange(nwb), weight_threshold=0, max_elements=50).ravel()
-        assert np.abs(flat_c - ref).max() < 1e-12
+        # many small chunks (of pairs and of frequencies) give the same result
+        for max_elements in [50, 3]:
+            flat_c = four_point_gf(s['eig'], ops, freqs, weight_threshold=0, max_elements=max_elements)
+            box_c = four_point_gf_box(s['eig'], ops, [(-1, 0, 0), (1, 0, 1), (0, -1, -1)],
+                                      2 * np.arange(-nwf, nwf) + 1, 2 * np.arange(-nwf, nwf) + 1,
+                                      2 * np.arange(nwb), weight_threshold=0,
+                                      max_elements=max_elements).ravel()
+            assert np.abs(flat_c - ref).max() < 1e-12
+            assert np.abs(box_c - ref).max() < 1e-12
         assert np.abs(box_c - ref).max() < 1e-12
 
 
@@ -277,6 +280,10 @@ def test_chiloc_sum_rule():
     s = _solve(h0, umat, beta)
     keys = [(0, 0, 0, 0), (0, 0, 1, 1), (0, 1, 0, 1)]
     chi = chiloc_ph(s['eig'], s['quad'], keys, nwb)
+    # the kernel built for chunks of frequencies gives the same result
+    chi_c = chiloc_ph(s['eig'], s['quad'], keys, nwb, max_elements=1)
+    for k in keys:
+        assert np.abs(chi_c[k] - chi[k]).max() < 1e-13
 
     # interacting G from the Lehmann representation
     e, V = np.linalg.eigh(s['H'])
@@ -405,6 +412,7 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     beta = 5.0
     sol = _make_solver(U=2.0, n_bath=n_bath, beta=beta)
     params = {'n_bath': n_bath, 'fit_gtol': 1e-8}
+    np.random.seed(0)   # the bath fitting starts from random numbers
     X, chi = sol.calc_Xloc_ph(None, "", nwf, nwb, params)
 
     h0_full = np.load("h0.in.npy").real
@@ -418,6 +426,7 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
         assert np.abs(chi[k] - chi_ref[k]).max() < 1e-9
 
     # only chi_loc
+    np.random.seed(0)   # the bath fitting starts from random numbers
     X2, chi2 = sol.calc_Xloc_ph(None, "", nwf, nwb, dict(params, only_chiloc=True))
     assert X2 is None
     h0_2 = np.load("h0.in.npy").real
@@ -426,10 +435,12 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
             assert np.abs(chi2[k] - chi_ref[k]).max() < 1e-9
 
     # old calling convention (only_chiloc as the 6th positional argument)
+    np.random.seed(0)   # the bath fitting starts from random numbers
     X4, chi4 = sol.calc_Xloc_ph(None, "", nwf, nwb, params, True)
     assert X4 is None and set(chi4) == set(keys)
 
     # chi_loc not requested ([bse] save_chiloc = False)
+    np.random.seed(0)   # the bath fitting starts from random numbers
     X3, chi3 = sol.calc_Xloc_ph(None, "", nwf, nwb, dict(params, save_chiloc='False'))
     assert chi3 is None and set(X3) == set(keys)
 
@@ -438,6 +449,7 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     wb = 2 * rng.integers(0, nwb, size=20)
     wf1 = 2 * rng.integers(-nwf, nwf, size=20) + 1
     wf2 = 2 * rng.integers(-nwf, nwf, size=20) + 1
+    np.random.seed(0)   # the bath fitting starts from random numbers
     Xs, chis = sol.calc_Xloc_ph_sparse(None, "", (wf1, wf2, wb), nwb, params)
     h0_3 = np.load("h0.in.npy").real
     s3 = _solve(h0_3, umat, beta)
@@ -445,6 +457,18 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     for k in keys:
         assert Xs[k].shape == (20,)
         assert np.abs(Xs[k] - Xs_ref[k]).max() < 1e-9
+
+    # the same points in the form of dcore_bse: rows (wb, wf1, wf2) in Matsubara indices
+    freqs_bse = np.array([wb // 2, wf1 // 2, wf2 // 2]).T
+    np.random.seed(0)   # the bath fitting starts from random numbers
+    Xb, chib = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, 0, dict(params, save_chiloc='False'))
+    assert chib is None
+    if np.allclose(np.load("h0.in.npy").real, h0_3):   # bath fitting may differ slightly between runs
+        for k in keys:
+            assert np.abs(Xb[k] - Xs_ref[k]).max() < 1e-9
+    np.random.seed(0)   # the bath fitting starts from random numbers
+    Xn, chin = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb, dict(params, only_chiloc=True))
+    assert Xn is None and set(chin) == set(keys)
 
 
 def test_blas_env(monkeypatch):

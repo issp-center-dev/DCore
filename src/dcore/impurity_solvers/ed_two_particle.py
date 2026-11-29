@@ -151,6 +151,11 @@ class _PairME(object):
         return self.Lmat[ii, :] * self.Rmat[:, jj].T
 
 
+def _hot_pairs(w_i, w_j, weight_threshold):
+    """Index pairs (i, j) such that max(w_i, w_j) > weight_threshold"""
+    return np.nonzero((w_i > weight_threshold)[:, None] | (w_j > weight_threshold)[None, :])
+
+
 def _pair_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
                        Om, node_i, node_j, node_m1, node_m2,
                        weight_threshold, pf_threshold, max_elements, pairs=None):
@@ -172,11 +177,21 @@ def _pair_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
     pib = np.pi / beta
 
     if pairs is None:
-        wmax = np.maximum(w_i[:, None], w_j[None, :])
-        pi_idx, pj_idx = np.nonzero(wmax > weight_threshold)
+        pi_idx, pj_idx = _hot_pairs(w_i, w_j, weight_threshold)
     else:
         pi_idx, pj_idx = pairs
     if pi_idx.size == 0 or n_grid == 0:
+        return result
+
+    # Bound the temporaries of a single pair, (n_m, n_grid), by splitting the grid
+    g_chunk = max(1, int(max_elements // max(M1.n_m, M2.n_m, 1)))
+    if n_grid > g_chunk:
+        for gs in range(0, n_grid, g_chunk):
+            ge = min(gs + g_chunk, n_grid)
+            result[gs:ge] = _pair_contribution(
+                beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
+                Om[:, gs:ge], node_i, node_j, node_m1, node_m2,
+                weight_threshold, pf_threshold, max_elements, pairs=(pi_idx, pj_idx))
         return result
 
     # k is the node of the pair with the lower energy
@@ -287,8 +302,7 @@ def _box_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
     result = np.zeros((n_om, n_var[0], n_var[1]), dtype=complex)
     pib = np.pi / beta
 
-    wmax = np.maximum(w_i[:, None], w_j[None, :])
-    pi_all, pj_all = np.nonzero(wmax > weight_threshold)
+    pi_all, pj_all = _hot_pairs(w_i, w_j, weight_threshold)
     n_pair_all = pi_all.size
     if n_pair_all == 0:
         return result
@@ -609,7 +623,7 @@ def xloc_ph_box(eig, cdag, c, keys, num_wf, num_wb, **kwargs):
     return out
 
 
-def chiloc_ph(eig, quad, keys, num_wb):
+def chiloc_ph(eig, quad, keys, num_wb, max_elements=4000000):
     """
     Local susceptibility (connected part)
 
@@ -620,6 +634,9 @@ def chiloc_ph(eig, quad, keys, num_wb):
     ----------
     quad : dict (i, j) -> list of dense matrices (per block) of c^+_i c_j in the eigenbasis
     keys : list of (p, q, r, s)
+    max_elements : int
+        Approximate upper bound of the number of elements of temporary arrays
+        (the kernel is built for chunks of frequencies)
 
     Returns
     -------
@@ -630,33 +647,37 @@ def chiloc_ph(eig, quad, keys, num_wb):
     W = eig.weights
     om = 2 * np.pi * np.arange(num_wb) / beta
 
-    # kernel per block: K[m, n, w] = (w_n - w_m) / (i Om + E_m - E_n)
-    kernels = []
-    for b in range(eig.n_blocks):
-        Em, En = E[b][:, None], E[b][None, :]
-        wm, wn = W[b][:, None], W[b][None, :]
-        K = np.empty((E[b].size, E[b].size, num_wb), dtype=complex)
-        if num_wb > 0:
-            delta = np.abs(Em - En)
-            wlo = np.maximum(wm, wn)
-            K[:, :, 0] = beta * wlo * phi1(-beta * delta)
-            if num_wb > 1:
-                K[:, :, 1:] = (wn - wm)[:, :, None] / (1j * om[None, None, 1:] + (Em - En)[:, :, None])
-        kernels.append(K)
-
     def expval(A):
         return sum(np.einsum('m,mm->', W[b], A[b]) for b in range(eig.n_blocks))
 
-    out = {}
+    out = {key: np.zeros(num_wb, dtype=complex) for key in keys}
+    if num_wb == 0:
+        return out
+
+    # kernel per block: K[m, n, w] = (w_n - w_m) / (i Om + E_m - E_n),
+    # built for chunks of frequencies to bound the memory to about max_elements
+    for b in range(eig.n_blocks):
+        Em, En = E[b][:, None], E[b][None, :]
+        wm, wn = W[b][:, None], W[b][None, :]
+        dim2 = E[b].size ** 2
+        if dim2 == 0:
+            continue
+        w_chunk = max(1, int(max_elements // dim2))
+        for ws in range(0, num_wb, w_chunk):
+            we = min(ws + w_chunk, num_wb)
+            K = np.empty((E[b].size, E[b].size, we - ws), dtype=complex)
+            for iw in range(ws, we):
+                if iw == 0:
+                    K[:, :, 0] = beta * np.maximum(wm, wn) * phi1(-beta * np.abs(Em - En))
+                else:
+                    K[:, :, iw - ws] = (wn - wm) / (1j * om[iw] + (Em - En))
+            for (p, q, r, s) in keys:
+                # A[m, n] B[n, m] with A = c^+_p c_q and B = c^+_s c_r
+                AB = quad[(p, q)][b] * quad[(s, r)][b].T
+                out[(p, q, r, s)][ws:we] += np.einsum('mn,mnw->w', AB, K)
+
     for (p, q, r, s) in keys:
-        A = quad[(p, q)]
-        B = quad[(s, r)]
-        chi = np.zeros(num_wb, dtype=complex)
-        for b in range(eig.n_blocks):
-            chi += np.einsum('mn,nm,mnw->w', A[b], B[b], kernels[b])
-        if num_wb > 0:
-            chi[0] -= beta * expval(A) * expval(B)
-        out[(p, q, r, s)] = chi
+        out[(p, q, r, s)][0] -= beta * expval(quad[(p, q)]) * expval(quad[(s, r)])
     return out
 
 
