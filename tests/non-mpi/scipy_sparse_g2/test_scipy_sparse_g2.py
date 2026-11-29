@@ -457,3 +457,5 @@ def test_blas_env(monkeypatch):
     monkeypatch.setenv('OMP_NUM_THREADS', '7')
     assert blas_env()['OMP_NUM_THREADS'] == '7'
     assert blas_env(omp_num_threads=2)['OMP_NUM_THREADS'] == '2'
+    with pytest.raises(ValueError):
+        blas_env(omp_num_threads=0)

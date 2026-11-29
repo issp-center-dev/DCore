@@ -53,6 +53,8 @@ def blas_env(omp_num_threads=None, max_threads=DEFAULT_MAX_BLAS_THREADS):
     """
     env = dict(os.environ)
     if omp_num_threads is not None:
+        if int(omp_num_threads) < 1:
+            raise ValueError("omp_num_threads must be a positive integer, got {}".format(omp_num_threads))
         env['OMP_NUM_THREADS'] = str(int(omp_num_threads))
     elif 'OMP_NUM_THREADS' not in env:
         try:
