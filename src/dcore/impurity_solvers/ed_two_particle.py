@@ -302,6 +302,18 @@ def _box_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
     result = np.zeros((n_om, n_var[0], n_var[1]), dtype=complex)
     pib = np.pi / beta
 
+    # Bound the temporaries of a single pair, (n_m, n_Om * n_var), by splitting Omega
+    n_m_max = max(M1.n_m, M2.n_m, 8)
+    om_chunk = max(1, int(max_elements // max(n_m_max * max(n_var), 1)))
+    if n_om > om_chunk:
+        for os_ in range(0, n_om, om_chunk):
+            oe = min(os_ + om_chunk, n_om)
+            result[os_:oe] = _box_contribution(
+                beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
+                L, node_i, node_j, node_m1, node_m2, m_var, m_om[os_:oe],
+                weight_threshold, pf_threshold, max_elements)
+        return result
+
     pi_all, pj_all = _hot_pairs(w_i, w_j, weight_threshold)
     n_pair_all = pi_all.size
     if n_pair_all == 0:
@@ -517,7 +529,10 @@ def four_point_gf(eig, ops, freqs, weight_threshold=1e-10, pf_threshold=1e-4, ma
         Energy below which the partial-fraction formula is replaced by a direct sum
         at coinciding bosonic frequencies (numerical stability).
     max_elements : int
-        Maximum size of temporary (pairs x frequencies) arrays.
+        Approximate upper bound of the number of elements of temporary arrays
+        (pairs x intermediate states x frequencies). The pairs and the frequencies
+        are processed in chunks; the bound cannot be smaller than the dimension
+        of one sector (at most g2_max_block_dim in the solver).
 
     Returns
     -------

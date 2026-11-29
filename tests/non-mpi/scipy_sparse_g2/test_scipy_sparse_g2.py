@@ -461,13 +461,14 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     # the same points in the form of dcore_bse: rows (wb, wf1, wf2) in Matsubara indices
     freqs_bse = np.array([wb // 2, wf1 // 2, wf2 // 2]).T
     np.random.seed(0)   # the bath fitting starts from random numbers
-    Xb, chib = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, 0, dict(params, save_chiloc='False'))
+    Xb, chib = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb, dict(params, save_chiloc='False'))
     assert chib is None
     if np.allclose(np.load("h0.in.npy").real, h0_3):   # bath fitting may differ slightly between runs
         for k in keys:
             assert np.abs(Xb[k] - Xs_ref[k]).max() < 1e-9
     np.random.seed(0)   # the bath fitting starts from random numbers
-    Xn, chin = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb, dict(params, only_chiloc=True))
+    Xn, chin = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb,
+                                       dict(params, only_chiloc=True, save_chiloc='False'))
     assert Xn is None and set(chin) == set(keys)
 
 
