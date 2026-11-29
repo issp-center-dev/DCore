@@ -40,11 +40,13 @@ spsolver = {
     'minres': sp.linalg.minres,
     'qmr': sp.linalg.qmr,
     'gcrotmk': sp.linalg.gcrotmk,
-    'tfqmr': sp.linalg.tfqmr,
 
     # Lanczos method with continued fraction (self-implemented)
     'lanczos': None,
 }
+# tfqmr is available in SciPy >= 1.8
+if hasattr(sp.linalg, 'tfqmr'):
+    spsolver['tfqmr'] = sp.linalg.tfqmr
 
 
 class Timer:
