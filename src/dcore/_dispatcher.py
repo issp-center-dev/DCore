@@ -19,7 +19,12 @@ if TRIQS_COMPAT:
     from dcorelib.triqs_compat.dft_tools import SumkDFT, SumkDFTTools
     from dcorelib.triqs_compat.plot import mpl_interface
 
-    from dcorelib import __version__ as backend_version
+    # dcorelib >= 1.0.0 does not define __version__
+    try:
+        from importlib.metadata import version as _dist_version
+        backend_version = _dist_version("dcorelib")
+    except Exception:
+        from dcorelib import __version__ as backend_version
 
     backend_lib = "dcorelib"
 
