@@ -313,6 +313,18 @@ def _box_contribution(beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
                 L, node_i, node_j, node_m1, node_m2, m_var, m_om[os_:oe],
                 weight_threshold, pf_threshold, max_elements)
         return result
+    # ... and, if one Omega is still too large, the fermionic axes
+    v_chunk = max(1, int(max_elements // n_m_max))
+    if max(n_var) > v_chunk:
+        for a0 in range(0, n_var[0], v_chunk):
+            a1 = min(a0 + v_chunk, n_var[0])
+            for b0 in range(0, n_var[1], v_chunk):
+                b1 = min(b0 + v_chunk, n_var[1])
+                result[:, a0:a1, b0:b1] = _box_contribution(
+                    beta, sign_pair, E_i, E_j, w_i, w_j, E_m1, E_m2, M1, M2,
+                    L, node_i, node_j, node_m1, node_m2, (m_var[0][a0:a1], m_var[1][b0:b1]), m_om,
+                    weight_threshold, pf_threshold, max_elements)
+        return result
 
     pi_all, pj_all = _hot_pairs(w_i, w_j, weight_threshold)
     n_pair_all = pi_all.size

@@ -168,7 +168,7 @@ def test_lehmann_vs_brute_force():
         if (p, q, r, t) != (0, 0, 1, 1):
             continue
         # many small chunks (of pairs and of frequencies) give the same result
-        for max_elements in [50, 3]:
+        for max_elements in [500, 50, 3]:
             flat_c = four_point_gf(s['eig'], ops, freqs, weight_threshold=0, max_elements=max_elements)
             box_c = four_point_gf_box(s['eig'], ops, [(-1, 0, 0), (1, 0, 1), (0, -1, -1)],
                                       2 * np.arange(-nwf, nwf) + 1, 2 * np.arange(-nwf, nwf) + 1,
@@ -181,6 +181,21 @@ def test_lehmann_vs_brute_force():
 
 # ---------------------------------------------------------------------------
 # U = 0: Wick's theorem
+
+def test_box_tiling():
+    # Splitting Omega (including a partial last tile) and the fermionic axes
+    # (of different lengths) to bound the temporaries gives the same result.
+    beta = 3.0
+    s = _solve(*_anderson(U=2.0, eps_d=-0.7, V=[0.6], eps_b=[0.3]), beta)
+    ops = [s['cdag'][0], s['c'][0], s['cdag'][1], s['c'][1]]
+    nwf, nwb = 3, 5
+    args = ([(-1, 0, 0), (1, 0, 1), (0, -1, -1)], 2 * np.arange(-nwf, nwf) + 1,
+            2 * np.arange(-nwf, nwf + 1) + 1, 2 * np.arange(nwb))
+    ref = four_point_gf_box(s['eig'], ops, *args, weight_threshold=0)
+    for max_elements in [200, 40, 3]:
+        x = four_point_gf_box(s['eig'], ops, *args, weight_threshold=0, max_elements=max_elements)
+        assert np.abs(x - ref).max() < 1e-13
+
 
 @pytest.mark.parametrize("box", [True, False])
 def test_noninteracting_wick(box):
