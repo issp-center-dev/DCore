@@ -1,4 +1,5 @@
 import subprocess
+import shutil
 import itertools
 import numpy as np
 import os
@@ -871,3 +872,195 @@ def test_main():
 
 if __name__ == "__main__":
     test_main()
+
+
+# ---------------------------------------------------------------------------
+# Local susceptibility chi_loc(i Omega_m) from pair-excitation spectra
+#
+# Requires an HPhi build that supports, for CalcModel=HubbardGC, the off-diagonal spectrum
+# with pair excitations, SpectrumNumOp/SpectrumNumBra > 1 with pair excitations
+# (pair_ex_<op>.def, pair_ex_bra_<b>.def), and SpectrumProjectWindow.
+#
+#   chi_{pqrs}(i Omega) = sum_{mn} A_{mn} B_{nm} (w_n - w_m) / (i Omega + E_m - E_n)
+#                         - beta <A> <B> delta_{Omega,0},   A = c^+_p c_q,  B = c^+_s c_r.
+# With G[X, Y]_n(z) = <n| Y^+ (z - H)^{-1} X |n> (HPhi: ket X, bra Y),
+#   chi = - sum_n w_n ( G[A, B^+]_n(E_n - i Omega) + G[B, A^+]_n(E_n + i Omega) )
+# for the pairs (m, n) outside the projection window; the pairs with |E_m - E_n| < window are
+# removed from the spectra by HPhi and added here exactly from the weights B_{nm} A_{mn}.
+
+
+def _phi1(y):
+    """phi_1(y) = (e^y - 1) / y"""
+    y = np.asarray(y, dtype=float)
+    small = np.abs(y) < 1e-8
+    return np.where(small, 1.0 + 0.5 * y, np.expm1(y) / np.where(small, 1.0, y))
+
+
+def chiloc_keys(n_orb):
+    """Keys (p, q, r, s) of chi_loc with spin conservation; flavor = orb + n_orb * spin"""
+    n_flavors = 2 * n_orb
+    spin = lambda f: f // n_orb
+    return [(p, q, r, s) for p in range(n_flavors) for q in range(n_flavors)
+            for r in range(n_flavors) for s in range(n_flavors)
+            if spin(p) + spin(s) == spin(q) + spin(r)]
+
+
+def write_onebody_g_def(path, n_orb):
+    """OneBodyG file for <c^+_{i s} c_{j t}> of the impurity orbitals"""
+    rows = [(i, s, j, t) for i in range(n_orb) for s in range(2) for j in range(n_orb) for t in range(2)]
+    with open(path, "w") as f:
+        f.write("===============================\n")
+        f.write("NCisAjs {}\n".format(len(rows)))
+        f.write("===============================\n======== Green functions ======\n")
+        f.write("===============================\n")
+        for row in rows:
+            f.write("{} {} {} {}\n".format(*row))
+
+
+def _read_onebody_g(path):
+    """{(i, s, j, t): <c^+_{i s} c_{j t}>} from an HPhi cisajs file"""
+    out = {}
+    for line in open(path):
+        w = line.split()
+        if len(w) >= 6:
+            out[tuple(int(x) for x in w[:4])] = float(w[4]) + 1j * float(w[5])
+    return out
+
+
+def _write_pair_def(path, keyword, row):
+    with open(path, "w") as f:
+        f.write("===============================\n{} 1\n".format(keyword))
+        f.write("===============================\n===============================\n===============================\n")
+        f.write("{} {} {} {} 1 1.0 0.0\n".format(*row))
+
+
+def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e-8,
+                     header="zvo", output_dir="./output", parent_dir=None, env=None):
+    """
+    Compute chi_loc(i Omega_m), m = 0..num_wb-1, from pair-excitation spectra of HPhi.
+
+    The eigenvalue step must have been done in parent_dir (default: cwd) with CalcModel=HubbardGC
+    and OneBodyG for the impurity orbitals (see write_onebody_g_def).
+
+    Returns
+    -------
+    dict : (p, q, r, s) -> complex array of shape (num_wb,)
+    """
+    parent_dir = os.path.abspath(parent_dir or os.getcwd())
+    out_parent = os.path.join(parent_dir, output_dir)
+    om = 2 * np.pi / beta
+    ops = [(i, s, j, t) for i in range(n_orb) for s in range(2) for j in range(n_orb) for t in range(2)]
+    op_index = {o: k for k, o in enumerate(ops)}
+    n_op = len(ops)
+
+    energies = np.array([float(l.split()[1]) for l in open(os.path.join(out_parent, header + "_energy.dat"))
+                            if l.split() and l.split()[0] == "Energy"])
+    if energies.size < exct:
+        raise RuntimeError("Only {} eigen-energies found for exct={}".format(energies.size, exct))
+    E = energies[:exct]
+    w = np.exp(-beta * (E - E.min()))
+    w /= w.sum()
+
+    def run(tag, sign):
+        calc_dir = os.path.join(parent_dir, tag)
+        if os.path.exists(calc_dir):
+            shutil.rmtree(calc_dir)
+        os.makedirs(os.path.join(calc_dir, output_dir))
+        shutil.copy(os.path.join(out_parent, header + "_energy.dat"), os.path.join(calc_dir, output_dir))
+        rel = os.path.relpath(parent_dir, calc_dir)
+        with open(os.path.join(calc_dir, "namelist_ex.def"), "w") as f:
+            for line in open(os.path.join(parent_dir, "namelist.def")):
+                words = line.split()
+                if not words or words[0] in ("CalcMod", "ModPara", "OneBodyG", "TwoBodyG"):
+                    continue
+                f.write("{} {}\n".format(words[0], os.path.join(rel, words[1])))
+            f.write("ModPara modpara_ex.def\nCalcMod calcmod_ex.def\n")
+            f.write("SpectrumVec {}\n".format(os.path.join(
+                os.path.relpath(out_parent, os.path.join(calc_dir, output_dir)), header + "_eigenvec")))
+            f.write("PairExcitation pair_ex.def\nPairExcitationBra pair_ex_bra.def\n")
+        with open(os.path.join(calc_dir, "calcmod_ex.def"), "w") as f:
+            for line in open(os.path.join(parent_dir, "calcmod.def")):
+                words = line.split()
+                if words and words[0] in ("CalcSpec", "OutputExVec", "OutputEigenVec"):
+                    continue
+                f.write(line)
+            f.write("CalcSpec    1\n")
+        with open(os.path.join(calc_dir, "modpara_ex.def"), "w") as f:
+            for line in open(os.path.join(parent_dir, "modpara.def")):
+                words = line.split()
+                if words and words[0] in ("NOmega", "OmegaMax", "OmegaMin", "OmegaOrg"):
+                    continue
+                f.write(line)
+            # i Omega_m + i sign eta, m = 0..num_wb-1 (eta avoids an exactly real shift)
+            f.write("NOmega {}\nOmegaMin 0.0 {}\nOmegaMax 0.0 {}\nOmegaOrg 0.0 0.0\n".format(
+                num_wb, sign * eta, sign * (om * num_wb + eta)))
+            f.write("SpectrumLoopExct {}\nSpectrumNumOp {}\nSpectrumNumBra {}\nSpectrumProjectWindow {}\n".format(
+                exct, n_op, n_op, window))
+        _write_pair_def(os.path.join(calc_dir, "pair_ex.def"), "NPair", ops[0])
+        _write_pair_def(os.path.join(calc_dir, "pair_ex_bra.def"), "NPairExcitationBra", ops[0])
+        for k in range(1, n_op):
+            _write_pair_def(os.path.join(calc_dir, "pair_ex_{}.def".format(k)), "NPair", ops[k])
+            _write_pair_def(os.path.join(calc_dir, "pair_ex_bra_{}.def".format(k)), "NPairExcitationBra", ops[k])
+        with open(os.path.join(calc_dir, "std.log"), "w") as log:
+            ret = subprocess.call([path_to_HPhi, "-e", "namelist_ex.def"], cwd=calc_dir,
+                                  stdout=log, stderr=log, env=env)
+        if ret != 0:
+            raise RuntimeError("HPhi failed in {} (see std.log there). chi_loc with the HPhi solver requires "
+                               "an HPhi build that supports pair excitations with SpectrumNumOp/SpectrumNumBra > 1 "
+                               "in HubbardGC and SpectrumProjectWindow.".format(calc_dir))
+        return calc_dir
+
+    dir_minus = run("chiloc_minus", -1)   # z = E_n - i Omega
+    dir_plus = run("chiloc_plus", +1)     # z = E_n + i Omega
+
+    def spectrum(d, n, k, b):
+        dat = np.loadtxt(os.path.join(d, output_dir, "{}_DynamicalGreen_{}_{}_{}.dat".format(header, n, k, b)))
+        return dat[:, 2] + 1j * dat[:, 3]
+
+    def projected(d, n, k, b):
+        path = os.path.join(d, output_dir, "{}_ProjectedWeight_{}_{}_{}.dat".format(header, n, k, b))
+        dat = np.loadtxt(path, ndmin=2)
+        return dat[:, 0].astype(int), dat[:, 1], dat[:, 2] + 1j * dat[:, 3]
+
+    # thermal <c^+_{i s} c_{j t}>
+    dens = {}
+    for n in range(exct):
+        g1 = _read_onebody_g(os.path.join(out_parent, "{}_cisajs_eigen{}.dat".format(header, n)))
+        for key, val in g1.items():
+            dens[key] = dens.get(key, 0.0) + w[n] * val
+
+    def to_site_spin(f):
+        return f % n_orb, f // n_orb
+
+    chi = {}
+    iom = 1j * om * np.arange(num_wb)
+    for (p, q, r, s) in chiloc_keys(n_orb):
+        A = to_site_spin(p) + to_site_spin(q)     # (i, s, j, t) of c^+_{i s} c_{j t}
+        B = to_site_spin(s) + to_site_spin(r)
+        Ad = A[2:] + A[:2]
+        Bd = B[2:] + B[:2]
+        kA, kB, kAd, kBd = op_index[A], op_index[B], op_index[Ad], op_index[Bd]
+        val = np.zeros(num_wb, dtype=complex)
+        for n in range(exct):
+            g1 = spectrum(dir_minus, n, kA, kBd)   # G[A, B^+](E_n - i Omega - i eta)
+            g2 = spectrum(dir_plus, n, kB, kAd)    # G[B, A^+](E_n + i Omega + i eta)
+            # Omega = 0: average over +-i eta, using G[X, Y](z)^* = G[Y, X](z^*). This cancels the
+            # terms odd in eta, in particular the residual components along (nearly) degenerate
+            # eigenstates that the projection leaves because of the finite accuracy of the
+            # eigenvectors (they would be amplified as 1/eta).
+            g1_0 = 0.5 * (g1[0] + np.conj(spectrum(dir_minus, n, kBd, kA)[0]))
+            g2_0 = 0.5 * (g2[0] + np.conj(spectrum(dir_plus, n, kAd, kB)[0]))
+            g1 = np.concatenate(([g1_0], g1[1:]))
+            g2 = np.concatenate(([g2_0], g2[1:]))
+            val -= w[n] * (g1 + g2)
+            for m, Em, x in zip(*projected(dir_minus, n, kA, kBd)):
+                if m >= exct:
+                    continue
+                val[0] += x * beta * max(w[n], w[m]) * _phi1(-beta * abs(Em - E[n]))
+                val[1:] += x * (w[n] - w[m]) / (iom[1:] + Em - E[n])
+        val[0] -= beta * dens.get(A, 0.0) * dens.get(B, 0.0)
+        chi[(p, q, r, s)] = val
+
+    for d in (dir_minus, dir_plus):
+        shutil.rmtree(d)
+    return chi
