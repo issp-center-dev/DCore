@@ -50,6 +50,7 @@ Optional parameters:
     fit_gtol{float} = 1e-5 # tolerance of the bath-hybridization fitting
     exct_weight_threshold{float} = 1e-3   # threshold for the "exct too small" warning
     n_procs_per_hphi{int} = 1             # MPI ranks per HPhi run in the Gf step
+    omp_num_threads{int} = 1              # OpenMP threads of each HPhi process (default: see below)
 
 Notes
 -----
@@ -77,6 +78,19 @@ Notes
   behaviour). Increase ``n_procs_per_hphi`` (a power of four) when a single HPhi
   run is heavy, e.g. with many bath sites; it trades concurrency for per-run MPI
   speed. The total ``np`` is shared between the two levels.
+
+- HPhi is parallelised with OpenMP. Since several HPhi processes run at the
+  same time, ``DCore`` sets ``OMP_NUM_THREADS`` of each HPhi process to the
+  number of available cores divided by the number of processes running at the
+  same time (``n_procs_per_hphi`` for the eigenenergy calculation and
+  ``np`` for the Green's function), unless it is given by ``omp_num_threads``
+  or by the environment variable ``OMP_NUM_THREADS``. ``OMP_WAIT_POLICY`` is set
+  to ``PASSIVE`` unless it is given in the environment. Without these settings,
+  the cores are oversubscribed and the calculation can become slower by orders
+  of magnitude, in particular on a node shared with other jobs. The settings
+  are passed to the MPI launcher through its environment; when the ranks run on
+  other nodes, the launcher must forward them (e.g. ``mpirun -x OMP_NUM_THREADS
+  -x OMP_WAIT_POLICY`` with Open MPI).
 
 
 Choosing exct (degenerate ground states)

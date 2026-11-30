@@ -82,6 +82,7 @@ the <code class="docutils literal notranslate"><span class="pre">exec_path</span
 <span class="n">fit_gtol</span><span class="p">{</span><span class="nb">float</span><span class="p">}</span> <span class="o">=</span> <span class="mf">1e-5</span> <span class="c1"># tolerance of the bath-hybridization fitting</span>
 <span class="n">exct_weight_threshold</span><span class="p">{</span><span class="nb">float</span><span class="p">}</span> <span class="o">=</span> <span class="mf">1e-3</span>   <span class="c1"># threshold for the "exct too small" warning</span>
 <span class="n">n_procs_per_hphi</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">1</span>             <span class="c1"># MPI ranks per HPhi run in the Gf step</span>
+<span class="n">omp_num_threads</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">1</span>              <span class="c1"># OpenMP threads of each HPhi process (default: see below)</span>
 </pre></div>
 </div>
 </section>
@@ -108,6 +109,18 @@ each HPhi serially and executes <code class="docutils literal notranslate"><span
 behaviour). Increase <code class="docutils literal notranslate"><span class="pre">n_procs_per_hphi</span></code> (a power of four) when a single HPhi
 run is heavy, e.g. with many bath sites; it trades concurrency for per-run MPI
 speed. The total <code class="docutils literal notranslate"><span class="pre">np</span></code> is shared between the two levels.</p></li>
+<li><p>HPhi is parallelised with OpenMP. Since several HPhi processes run at the
+same time, <code class="docutils literal notranslate"><span class="pre">DCore</span></code> sets <code class="docutils literal notranslate"><span class="pre">OMP_NUM_THREADS</span></code> of each HPhi process to the
+number of available cores divided by the number of processes running at the
+same time (<code class="docutils literal notranslate"><span class="pre">n_procs_per_hphi</span></code> for the eigenenergy calculation and
+<code class="docutils literal notranslate"><span class="pre">np</span></code> for the Green’s function), unless it is given by <code class="docutils literal notranslate"><span class="pre">omp_num_threads</span></code>
+or by the environment variable <code class="docutils literal notranslate"><span class="pre">OMP_NUM_THREADS</span></code>. <code class="docutils literal notranslate"><span class="pre">OMP_WAIT_POLICY</span></code> is set
+to <code class="docutils literal notranslate"><span class="pre">PASSIVE</span></code> unless it is given in the environment. Without these settings,
+the cores are oversubscribed and the calculation can become slower by orders
+of magnitude, in particular on a node shared with other jobs. The settings
+are passed to the MPI launcher through its environment; when the ranks run on
+other nodes, the launcher must forward them (e.g. <code class="docutils literal notranslate"><span class="pre">mpirun</span> <span class="pre">-x</span> <span class="pre">OMP_NUM_THREADS</span>
+<span class="pre">-x</span> <span class="pre">OMP_WAIT_POLICY</span></code> with Open MPI).</p></li>
 </ul>
 </section>
 <section id="choosing-exct-degenerate-ground-states">
