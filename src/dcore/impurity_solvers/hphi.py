@@ -475,12 +475,43 @@ class HPhiSolver(SolverBase):
                             transfer.append(Transfer(j1, s1, j2, s2, v))
                             transfer.append(Transfer(j2, s2, j1, s1, numpy.conj(v)))
 
+        # One-body part of the interaction. DCore's interaction (1/2) U_{1234} c_1^+ c_2^+ c_4 c_3
+        # is written to InterAll as (1/2) U_{1234} c_1^+ c_3 c_2^+ c_4 (see below), and
+        #   c_1^+ c_2^+ c_4 c_3 = c_1^+ c_3 c_2^+ c_4 - delta_{23} c_1^+ c_4.
+        # The second term, -(1/2) U_{1224} c_1^+ c_4, is added to the transfer integrals passed to
+        # HPhi (t = -h) for exactly the terms written to InterAll (the same selection as below).
+        # It is nonzero e.g. for the same-spin exchange J of Kanamori and Slater interactions.
+        # It is not added to `transfer`, which defines the non-interacting impurity Hamiltonian
+        # used for Sigma below.
+        u_onebody = numpy.zeros((2, self.n_orb, 2, self.n_orb), dtype=complex)
+        u_1234 = self.u_mat.reshape((2, self.n_orb, 2, self.n_orb, 2, self.n_orb, 2, self.n_orb))
+        for s1, s2, s4 in product(range(2), repeat=3):
+            for o1, o2, o4 in product(range(self.n_orb), repeat=3):
+                # 3 = 2
+                if s1 == s2 == s4 and o1 == o2 == o4:
+                    continue   # the term with all four flavors equal is not written to InterAll
+                u = u_1234[s1, o1, s2, o2, s2, o2, s4, o4] / 2.
+                if numpy.abs(u) > 1e-10:
+                    u_onebody[s1, o1, s4, o4] -= u
+        transfer_hphi = {}
+        for t in transfer:
+            key = (t.i1, t.s1, t.i2, t.s2)
+            transfer_hphi[key] = transfer_hphi.get(key, 0.0) + t.t
+        for s1, s2 in product(range(2), repeat=2):
+            for i1, i2 in product(range(self.n_orb), repeat=2):
+                dt = -u_onebody[s1, i1, s2, i2]
+                if abs(dt) > 1e-14:
+                    key = (i1, s1, i2, s2)
+                    transfer_hphi[key] = transfer_hphi.get(key, 0.0) + dt
+        transfer_hphi = {k: v for k, v in transfer_hphi.items() if v != 0}
+
         # Output trans.def
         with open('./trans.def', 'w') as f:
-            print(trans_def.format(len(transfer)), end="", file=f)
+            print(trans_def.format(len(transfer_hphi)), end="", file=f)
 
-            for t in transfer:
-                print(t.i1, t.s1, t.i2, t.s2, t.t.real, t.t.imag, file=f)
+            for (i1, s1, i2, s2), t in transfer_hphi.items():
+                t = complex(t)
+                print(i1, s1, i2, s2, t.real, t.imag, file=f)
 
         # -------------------------------------------------------------------------
 
