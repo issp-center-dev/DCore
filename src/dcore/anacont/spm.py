@@ -22,6 +22,9 @@ import re
 from itertools import product
 
 import numpy as np
+
+# numpy.trapz was removed in NumPy 2.4; numpy.trapezoid is available from NumPy 2.0
+_trapezoid = getattr(np, "trapezoid", None) or np.trapz
 import cvxpy as cp
 from scipy.interpolate import interp1d
 from scipy.sparse.linalg import svds
@@ -126,7 +129,7 @@ def get_single_continuation(
         solver_opts=solver_opts,
     )
     rho = np.dot(Vt.T, rho_prime)
-    rho_integrated = np.trapz(y=rho, x=energies_extract)
+    rho_integrated = _trapezoid(y=rho, x=energies_extract)
     return rho, gf_tau_fit, energies_extract, rho_integrated, chi2
 
 
@@ -164,7 +167,7 @@ def get_multiple_continuations(
             solver_opts=solver_opts,
         )
         rho = np.dot(Vt.T, rho_prime)
-        rho_integrated = np.trapz(y=rho, x=energies_extract)
+        rho_integrated = _trapezoid(y=rho, x=energies_extract)
         continued_densities.append(rho)
         chi2_values.append(chi2)
         rho_values.append(rho_integrated)
@@ -264,7 +267,7 @@ def _integral_kramers_kronig(
     term1 = enum1 / (den + mask * energy_threshold) * (1 - mask)
     term2 = enum2 * mask
     kernel = term1 + term2
-    integral = np.trapz(y=kernel, x=energies_imagpart)
+    integral = _trapezoid(y=kernel, x=energies_imagpart)
     return integral
 
 
