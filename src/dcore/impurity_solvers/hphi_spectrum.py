@@ -6,7 +6,50 @@ import sys
 
 # T_list, n_iw, exct, eta, path_to_HPhi="./HPhi", header="zvo", output_dir="./output"
 
-def calc_one_body_green_core_parallel(p_common, max_workers=None, sector_occupancy=None, ne_only=None):
+def available_cores():
+    """Number of CPU cores available to this process"""
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:
+        return os.cpu_count() or 1
+
+
+def omp_env(n_parallel, omp_num_threads=None):
+    """
+    Environment for HPhi subprocesses with the OpenMP threads limited.
+
+    HPhi is parallelized by OpenMP. When several HPhi processes (concurrent runs and/or
+    MPI ranks) run at the same time without a limit on the number of threads, the cores
+    are oversubscribed and the OpenMP synchronization can slow down the calculation by
+    orders of magnitude.
+
+    OMP_NUM_THREADS: omp_num_threads (argument) > OMP_NUM_THREADS in the environment
+                     > available cores // n_parallel.
+                     If n_parallel is None (unknown number of processes), it is not set.
+    OMP_WAIT_POLICY: PASSIVE unless set in the environment. Idle threads then sleep instead of
+                     spin-waiting, which avoids the slowdown when the cores are shared with
+                     other jobs (observed: 22 s -> 0.07 s for one spectrum run of a 256-dim. model).
+    """
+    env = dict(os.environ)
+    if omp_num_threads is not None:
+        if int(omp_num_threads) < 1:
+            raise ValueError("omp_num_threads must be a positive integer, got {}".format(omp_num_threads))
+        env['OMP_NUM_THREADS'] = str(int(omp_num_threads))
+    elif 'OMP_NUM_THREADS' not in env and n_parallel is not None:
+        env['OMP_NUM_THREADS'] = str(max(1, available_cores() // max(1, int(n_parallel))))
+    env.setdefault('OMP_WAIT_POLICY', 'PASSIVE')
+    return env
+
+
+def _set_environ(env):
+    """ProcessPoolExecutor initializer: the HPhi runs started by the worker inherit env."""
+    if env is not None:
+        os.environ.clear()
+        os.environ.update(env)
+
+
+def calc_one_body_green_core_parallel(p_common, max_workers=None, sector_occupancy=None, ne_only=None,
+                                      env=None):
     """
     Return:
         np.ndarray(n_site, n_sigma, n_site, n_sigma, n_T, n_omega)
@@ -22,6 +65,8 @@ def calc_one_body_green_core_parallel(p_common, max_workers=None, sector_occupan
         spin-orbit bra/ket route (DCORE_HPHI_BRAKET=1 with spin-orbit). Both spins share the
         Ne+-1 excited space, so cross-spin G elements are computed too. Mutually exclusive with
         sector_occupancy; only meaningful on the braket path.
+
+    env: optional environment of the HPhi runs (see omp_env). None: inherit the current one.
     """
 
     n_sigma = 2
@@ -46,7 +91,7 @@ def calc_one_body_green_core_parallel(p_common, max_workers=None, sector_occupan
             raise RuntimeError("DCORE_HPHI_BRAKET=1 requires a sector (sector_occupancy or "
                                "ne_only); the grand-canonical bra/ket route is unsupported.")
         check_eta(p_common)
-        return _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=ne_only)
+        return _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=ne_only, env=env)
 
     check_eta(p_common)
 
@@ -95,13 +140,15 @@ def calc_one_body_green_core_parallel(p_common, max_workers=None, sector_occupan
 
     try:
         if internal_loop:
-            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+            with ProcessPoolExecutor(max_workers=max_workers, initializer=_set_environ,
+                                     initargs=(env,)) as executor:
                 batch_outputs = list(executor.map(calc_one_body_green_batch, list(enumerate(batches))))
             result_map = {}
             for out in batch_outputs:
                 result_map.update(out)
         else:
-            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+            with ProcessPoolExecutor(max_workers=max_workers, initializer=_set_environ,
+                                     initargs=(env,)) as executor:
                 run_results = list(executor.map(calc_one_body_green_core, run_tasks))
             result_map = {_task_key(t): r for t, r in zip(run_tasks, run_results)}
 
@@ -298,7 +345,7 @@ def _braket_assemble(results, n_site):
     return one_body_green
 
 
-def _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=None):
+def _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=None, env=None):
     """Stage-3 direct bra/ket one-body Green's function (DCORE_HPHI_BRAKET=1).
 
     Replaces the c_i + i c_j combination trick: each ket solve is projected onto every bra,
@@ -333,7 +380,8 @@ def _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=None
     payloads = [(jid,) + job for jid, job in enumerate(jobs)]
     cleanup_dirs = ["braket_{}".format(jid) for jid in range(len(jobs))]
     try:
-        with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        with ProcessPoolExecutor(max_workers=max_workers, initializer=_set_environ,
+                                     initargs=(env,)) as executor:
             results = list(executor.map(calc_one_body_green_braket_job, payloads))
         one_body_green = _braket_assemble(results, n_site)
     finally:

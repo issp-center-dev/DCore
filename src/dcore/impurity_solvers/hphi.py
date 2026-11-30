@@ -27,7 +27,7 @@ from dcore._dispatcher import *
 
 from ..tools import make_block_gf, launch_mpi_subprocesses, extract_H0, extract_bath_params, expand_path
 from .base import SolverBase
-from .hphi_spectrum import calc_one_body_green_core_parallel
+from .hphi_spectrum import calc_one_body_green_core_parallel, omp_env
 from .pomerol import assign_from_numpy_array
 
 
@@ -374,6 +374,14 @@ class HPhiSolver(SolverBase):
         n_inner, n_outer, mpirun_command_eigen, gf_mpi_prefix = gf_parallel_layout(
             mpirun_command, np, params_kw.get('n_procs_per_hphi', 1))
 
+        # OpenMP threads of each HPhi process (see omp_env): the eigenvalue step runs n_inner
+        # processes, the Gf step n_outer x n_inner processes at the same time.
+        omp_num_threads = params_kw.get('omp_num_threads', None)
+        env_eigen = omp_env(n_inner if np is not None else None, omp_num_threads)
+        env_gf = omp_env(n_inner * n_outer if np is not None else None, omp_num_threads)
+        print(f"  OMP_NUM_THREADS of each HPhi process: eigenvalue step {env_eigen.get('OMP_NUM_THREADS', '(not set)')}, "
+              f"Gf step {env_gf.get('OMP_NUM_THREADS', '(not set)')}; OMP_WAIT_POLICY={env_gf['OMP_WAIT_POLICY']}")
+
         # Matsubara frequencies omega_n = (2*n+1)*pi*T
         omega_min = numpy.pi / self.beta  # n=0
         omega_max = (2*self.n_iw + 1) * numpy.pi / self.beta  # n=n_iw
@@ -563,7 +571,8 @@ class HPhiSolver(SolverBase):
                 with open('./calcmod.def', 'w') as f:
                     f.write(canonical_calcmod)
                 with open('./stdout.log', 'w') as output_f:
-                    launch_mpi_subprocesses(mpirun_command_eigen, [exec_path, '-e', 'namelist.def'], output_f)
+                    launch_mpi_subprocesses(mpirun_command_eigen, [exec_path, '-e', 'namelist.def'], output_f,
+                                            env=env_eigen)
                 return read_eigenenergies(os.path.join('output', 'zvo_energy.dat'))
 
             all_sectors = [s for s in enumerate_particle_sectors(n_site) if min(exct, s['dim']) >= 1]
@@ -613,7 +622,7 @@ class HPhiSolver(SolverBase):
                             exct_sec, gf_mpi_prefix)
                 G_sec = calc_one_body_green_core_parallel(
                     p_common, max_workers=n_outer,
-                    sector_occupancy=(sec['n_up'], sec['n_down'], n_site))
+                    sector_occupancy=(sec['n_up'], sec['n_down'], n_site), env=env_gf)
                 contributions.append((G_sec, E_min_sec, Z_sec))
                 print("  sector Ne={:2d} 2Sz={:+d} dim={:5d} exct={:3d} E_min={:.6g} Z={:.3g}".format(
                     Ne, two_Sz, dim, exct_sec, E_min_sec, Z_sec), flush=True)
@@ -650,7 +659,8 @@ class HPhiSolver(SolverBase):
                 with open('./calcmod.def', 'w') as f:
                     f.write(ne_calcmod)
                 with open('./stdout.log', 'w') as output_f:
-                    launch_mpi_subprocesses(mpirun_command_eigen, [exec_path, '-e', 'namelist.def'], output_f)
+                    launch_mpi_subprocesses(mpirun_command_eigen, [exec_path, '-e', 'namelist.def'], output_f,
+                                            env=env_eigen)
                 return read_eigenenergies(os.path.join('output', 'zvo_energy.dat'))
 
             # Boundary-sector limitation of the Ne-only (HubbardNConserved) route: HPhi cannot run
@@ -700,7 +710,7 @@ class HPhiSolver(SolverBase):
                 Z_sec = float(numpy.sum(numpy.exp(-self.beta * (energies - E_min_sec))))
                 p_common = (self.n_orb, T_list, exct_sec, eta, exec_path, "zvo", "./output",
                             exct_sec, gf_mpi_prefix)
-                G_sec = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, ne_only=Ne)
+                G_sec = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, ne_only=Ne, env=env_gf)
                 contributions.append((G_sec, E_min_sec, Z_sec))
                 print("  Ne sector Ne={:2d} dim={:5d} exct={:3d} E_min={:.6g} Z={:.3g}".format(
                     Ne, dim, exct_sec, E_min_sec, Z_sec), flush=True)
@@ -714,7 +724,8 @@ class HPhiSolver(SolverBase):
         else:
             print("\nComputing eigeneneries ...")
             with open('./stdout.log', 'w') as output_f:
-                launch_mpi_subprocesses(mpirun_command_eigen, [exec_path, '-e', 'namelist.def'], output_f)
+                launch_mpi_subprocesses(mpirun_command_eigen, [exec_path, '-e', 'namelist.def'], output_f,
+                                            env=env_eigen)
 
             # Warn if too few eigenstates were computed to span the thermally relevant
             # multiplet (e.g. a degenerate ground state with the default exct=1).
@@ -730,7 +741,7 @@ class HPhiSolver(SolverBase):
             eta = 1e-4
             output_dir = "./output"
             p_common = (self.n_orb, T_list, exct, eta, exec_path, header, output_dir, exct, gf_mpi_prefix)
-            one_body_g = calc_one_body_green_core_parallel(p_common, max_workers=n_outer)
+            one_body_g = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, env=env_gf)
 
             print("\nFinish Gf calc.")
 
