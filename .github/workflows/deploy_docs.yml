@@ -65,17 +65,26 @@ jobs:
           else
             TARGET_NAME=${REF_SLUG}
           fi
-          rm -rf "gh-pages/${TARGET_NAME}"
-          cp -r "main/built_doc" "gh-pages/${TARGET_NAME}"
           cd gh-pages
           git config --local user.name "${GIT_USER}"
           git config --local user.email "${GIT_EMAIL}"
           git remote set-url origin git@github.com:${GITHUB_REPOSITORY}.git
-          git pull
-          git add ${TARGET_NAME}
-          if git commit -m "Deploy docs to ${TARGET_NAME} by GitHub Actions triggered by ${GITHUB_SHA}"
-          then
-            git push origin gh-pages
-          else
-            echo "Nothing to deploy"
-          fi
+          for attempt in 1 2 3 4 5; do
+            git fetch origin gh-pages
+            git reset --hard FETCH_HEAD
+            rm -rf "${TARGET_NAME}"
+            cp -r "${GITHUB_WORKSPACE}/main/built_doc" "${TARGET_NAME}"
+            git add "${TARGET_NAME}"
+            if git diff --cached --quiet; then
+              echo "Nothing to deploy"
+              break
+            fi
+            git commit -m "Deploy docs to ${TARGET_NAME} by GitHub Actions triggered by ${GITHUB_SHA}"
+            if git push origin gh-pages; then
+              break
+            fi
+            if [ "${attempt}" -eq 5 ]; then
+              exit 1
+            fi
+            sleep 2
+          done

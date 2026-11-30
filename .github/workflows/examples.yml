@@ -66,21 +66,29 @@ jobs:
             else
               TARGET_NAME=${REF_SLUG}
             fi
-            rm -rf "gh-pages/examples_results_dcorelib/${TARGET_NAME}"
             docker cp examples-container:/var/dcoretest/examples examples_results_dcorelib
-            cd examples_results_dcorelib
-            find . -name "*.eps" -or -name "*.ini" -or -name "*.png" | xargs -I@ install -D @ "${GITHUB_WORKSPACE}/gh-pages/examples_results_dcorelib/${TARGET_NAME}/"@
             cd ${GITHUB_WORKSPACE}/gh-pages
             git config --local user.name "${GIT_USER}"
             git config --local user.email "${GIT_EMAIL}"
             git remote set-url origin git@github.com:${GITHUB_REPOSITORY}.git
-            git pull
-            git add examples_results_dcorelib/${TARGET_NAME}
-            if git commit -m "Deploy docs to ${TARGET_NAME} by GitHub Actions triggered by ${GITHUB_SHA}"
-            then
-              git push origin gh-pages
-            else
-              echo "Nothing to deploy"
-            fi
+            for attempt in 1 2 3 4 5; do
+              git fetch origin gh-pages
+              git reset --hard FETCH_HEAD
+              rm -rf "examples_results_dcorelib/${TARGET_NAME}"
+              (cd "${GITHUB_WORKSPACE}/examples_results_dcorelib" && find . -name "*.eps" -or -name "*.ini" -or -name "*.png" | xargs -I@ install -D @ "${GITHUB_WORKSPACE}/gh-pages/examples_results_dcorelib/${TARGET_NAME}/"@)
+              git add "examples_results_dcorelib/${TARGET_NAME}"
+              if git diff --cached --quiet; then
+                echo "Nothing to deploy"
+                break
+              fi
+              git commit -m "Deploy docs to ${TARGET_NAME} by GitHub Actions triggered by ${GITHUB_SHA}"
+              if git push origin gh-pages; then
+                break
+              fi
+              if [ "${attempt}" -eq 5 ]; then
+                exit 1
+              fi
+              sleep 2
+            done
   
       - run: echo "This job's status is ${{ job.status }}."
