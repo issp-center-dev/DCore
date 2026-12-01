@@ -85,8 +85,18 @@ jobs:
           then
             # Commit first, then rebase on any concurrent remote updates so the
             # working tree is clean when we pull (avoids the overwrite abort).
-            git pull --rebase origin gh-pages
-            git push origin gh-pages
+            # Retry if a run of another workflow (examples) pushed in between.
+            for attempt in 1 2 3 4 5; do
+              git pull --rebase origin gh-pages
+              if git push origin gh-pages; then
+                break
+              fi
+              if [ ${attempt} -eq 5 ]; then
+                echo "Failed to push to gh-pages"
+                exit 1
+              fi
+              sleep $((attempt * 10))
+            done
           else
             echo "Nothing to deploy"
           fi
