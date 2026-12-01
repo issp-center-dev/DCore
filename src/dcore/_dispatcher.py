@@ -19,7 +19,16 @@ if TRIQS_COMPAT:
     from dcorelib.triqs_compat.dft_tools import SumkDFT, SumkDFTTools
     from dcorelib.triqs_compat.plot import mpl_interface
 
-    from dcorelib import __version__ as backend_version
+    # dcorelib >= 1.0.0 does not define __version__; read it from the package metadata
+    from importlib.metadata import version as _dist_version, PackageNotFoundError as _PackageNotFoundError
+    try:
+        backend_version = _dist_version("dcorelib")
+    except _PackageNotFoundError:
+        try:
+            from dcorelib import __version__ as backend_version
+        except ImportError as e:
+            raise ImportError("Cannot determine the version of dcorelib: no package metadata and no "
+                              "dcorelib.__version__. Please (re)install dcorelib with pip.") from e
 
     backend_lib = "dcorelib"
 
