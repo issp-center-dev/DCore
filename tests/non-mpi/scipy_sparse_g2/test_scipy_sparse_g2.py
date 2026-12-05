@@ -105,6 +105,14 @@ def _solve(h0, umat, beta, n_imp=2):
     return dict(eig=eig, cdag=cdag, c=c, quad=quad, H=H, Cd=Cd, C=C)
 
 
+def _expm_stack(a):
+    """expm of a stack of matrices (SciPy < 1.9 accepts only a single matrix)"""
+    try:
+        return scipy.linalg.expm(a)
+    except ValueError:
+        return np.array([scipy.linalg.expm(m) for m in a])
+
+
 def _brute_force_four_point(sys_, ops_fock, freqs, beta):
     """
     Independent reference: sum over all quadruples of eigenstates and all time
@@ -131,7 +139,7 @@ def _brute_force_four_point(sys_, ops_fock, freqs, beta):
             m = freqs[list(perm), g]
             Om = np.array([0, m[0], m[0] + m[1], m[0] + m[1] + m[2]])
             Mb[:, np.arange(4), np.arange(4)] = x_real + 1j * np.pi / beta * Om[None, :]
-            dd = scipy.linalg.expm(beta * Mb)[:, 0, 3]
+            dd = _expm_stack(beta * Mb)[:, 0, 3]
             out[g] += sgn * np.sum(coef * dd) / Z
     return out
 
