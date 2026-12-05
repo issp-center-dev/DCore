@@ -28,7 +28,41 @@ from dcore._dispatcher import *
 
 from ..tools import make_block_gf, launch_mpi_subprocesses, extract_H0, extract_bath_params, expand_path
 from .base import SolverBase
+from ..program_options import parse_save_chiloc
 from .pomerol import assign_from_numpy_array
+
+
+# Default upper limit of the number of BLAS threads of the solver subprocess (see blas_env)
+DEFAULT_MAX_BLAS_THREADS = 4
+
+
+def blas_env(omp_num_threads=None, max_threads=DEFAULT_MAX_BLAS_THREADS):
+    """
+    Environment for the solver subprocess with OMP_NUM_THREADS set.
+
+    The dense diagonalization (scipy.linalg.eigh) uses a multithreaded BLAS/LAPACK.
+    When the cores are shared with other jobs, a BLAS using all cores can be slowed
+    down by orders of magnitude (observed with OpenBLAS on a loaded 12-core node:
+    14 s with 12 threads vs 0.15 s with 4 threads for a 924-dim. matrix),
+    while more than a few threads give only a small gain on an idle node.
+
+    OMP_NUM_THREADS: omp_num_threads (argument) > OMP_NUM_THREADS in the environment
+                     > min(available cores, max_threads).
+    Library-specific variables such as OPENBLAS_NUM_THREADS or MKL_NUM_THREADS, if set,
+    take precedence in the respective library and are not changed.
+    """
+    env = dict(os.environ)
+    if omp_num_threads is not None:
+        if int(omp_num_threads) < 1:
+            raise ValueError("omp_num_threads must be a positive integer, got {}".format(omp_num_threads))
+        env['OMP_NUM_THREADS'] = str(int(omp_num_threads))
+    elif 'OMP_NUM_THREADS' not in env:
+        try:
+            n_cores = len(os.sched_getaffinity(0))
+        except AttributeError:
+            n_cores = os.cpu_count() or 1
+        env['OMP_NUM_THREADS'] = str(max(1, min(n_cores, max_threads)))
+    return env
 
 
 class ScipySolver(SolverBase):
@@ -90,6 +124,7 @@ class ScipySolver(SolverBase):
         gpu = params_kw.get('gpu', False)
         # Hidden option: LAPACK driver for the CPU full diagonalization (scipy.linalg.eigh).
         eigh_driver = params_kw.get('eigh_driver', 'evr')
+        omp_num_threads = params_kw.get('omp_num_threads', None)
 
         # convert particle_numbers to a list
         particle_numbers_in = params_kw.get('particle_numbers', 'auto')
@@ -136,6 +171,13 @@ class ScipySolver(SolverBase):
             'gpu': bool(gpu),
             'eigh_driver': eigh_driver,
         }
+
+        # two-particle quantities (set by calc_Xloc_ph / calc_Xloc_ph_sparse)
+        for key in ['g2_mode', 'g2_num_wf', 'g2_num_wb', 'g2_file_freqs', 'chiloc_num_wb']:
+            if params_kw.get(key, None) is not None:
+                params_solver[key] = params_kw[key]
+        params_solver['g2_weight_threshold'] = params_kw.get('g2_weight_threshold', 1e-10)
+        params_solver['g2_max_block_dim'] = params_kw.get('g2_max_block_dim', 5000)
         # (*) TypeError: Object of type int64 is not JSON serializable
 
         with open(file_input, "w") as f:
@@ -187,7 +229,9 @@ class ScipySolver(SolverBase):
         print("\nSolving the impurity problem...")
         with open('./stdout.log', 'w') as output_f:
             # launch_mpi_subprocesses(mpirun_command, [exec_path, file_input], output_f)
-            launch_mpi_subprocesses("", ["python3", exec_path, file_input], output_f)
+            env = blas_env(omp_num_threads)
+            print(f"  OMP_NUM_THREADS={env['OMP_NUM_THREADS']}")
+            launch_mpi_subprocesses("", [sys.executable, exec_path, file_input], output_f, env=env)
 
         print("\nFinish impurity problem")
 
@@ -245,6 +289,102 @@ class ScipySolver(SolverBase):
                 g0_imp[block].data[:, o1, o2] = g0_full[block].data[:, o1, o2]
 
         self._Sigma_iw << inverse(g0_imp) - inverse(self._Gimp_iw)
+
+    @staticmethod
+    def _g2_params(params_kw):
+        params = dict(params_kw)
+        # The disconnected part of X_loc is subtracted using Gimp in dcore_bse.
+        # Use the same Boltzmann-weight cutoff for Gimp as for X_loc unless specified.
+        # Sectors are selected ('auto') with weight_threshold; it must not be looser
+        # than g2_weight_threshold, otherwise thermal sectors may be missing.
+        params.setdefault('g2_weight_threshold', 1e-10)
+        params['weight_threshold'] = min(params.get('weight_threshold', params['g2_weight_threshold']),
+                                         params['g2_weight_threshold'])
+        return params
+
+    @staticmethod
+    def _load_dict(name):
+        keys = numpy.load(name + "_keys.npy")
+        data = numpy.load(name + ".npy")
+        return {tuple(int(i) for i in k): data[n] for n, k in enumerate(keys)}
+
+    def calc_Xloc_ph(self, rot, mpirun_command, num_wf, num_wb, params_kw, only_chiloc=None):
+        """
+        Compute local G2 in p-h channel by exact diagonalization (Lehmann representation)
+
+        For details, see SolverBase.calc_Xloc_ph.
+        X_loc includes the disconnected part, as in the pomerol solver.
+        params_kw may contain 'only_chiloc' (bool, default False) and
+        'save_chiloc' ('default', 'True' or 'False'; 'default' means True).
+        The optional argument only_chiloc, if given, overrides params_kw['only_chiloc']
+        (for callers that pass it as the 6th positional argument, e.g. dcore_chiq of ChiQ).
+        """
+        if only_chiloc is None:
+            only_chiloc = params_kw.get('only_chiloc', False)
+        only_chiloc = bool(only_chiloc)
+        save_chiloc = parse_save_chiloc(params_kw.get('save_chiloc', 'default'), default=True)
+
+        params = self._g2_params(params_kw)
+        if only_chiloc:
+            print("\n Calc only chi_loc (X_loc is not computed)\n")
+            params['g2_mode'] = None
+        else:
+            params['g2_mode'] = 'box'
+            params['g2_num_wf'] = num_wf
+            params['g2_num_wb'] = num_wb
+        compute_chiloc = (save_chiloc or only_chiloc) and num_wb > 0
+        params['chiloc_num_wb'] = num_wb if compute_chiloc else 0
+
+        self.solve(rot, mpirun_command, params)
+
+        xloc = None if only_chiloc else self._load_dict("xloc")
+        chiloc = self._load_dict("chiloc") if compute_chiloc else None
+        return xloc, chiloc
+
+    def calc_Xloc_ph_sparse(self, rot, mpirun_command, wsample_ph, num_wb, params_kw):
+        """
+        Compute X_loc(m, n, n') in p-h channel only for specified frequency points
+        and chi_loc (if num_wb > 0)
+
+        For details, see SolverBase.calc_Xloc_ph_sparse.
+        Two forms of wsample_ph are accepted:
+          - a tuple (wf1, wf2, wb) of three integer arrays of the same length N, where
+            fermionic/bosonic frequencies are indexed by odd/even integers,
+            i.e., nu = pi * wf1 / beta, Omega = pi * wb / beta
+            (the same convention as PomerolSolver.calc_G2loc_ph_sparse);
+          - a numpy.ndarray of shape (N, 3) whose rows are (wb, wf1, wf2) in Matsubara
+            indices, i.e., nu = (2*wf1+1) pi / beta, Omega = 2 wb pi / beta
+            (the form generated by dcore_bse.gen_sparse_freqs).
+        params_kw may contain 'only_chiloc' and 'save_chiloc' (see calc_Xloc_ph).
+        Returns dicts whose values are arrays of shape (N,) [X_loc] and (num_wb,) [chi_loc].
+        """
+        if isinstance(wsample_ph, numpy.ndarray) and wsample_ph.ndim == 2 and wsample_ph.shape[1] == 3:
+            m_wb, m_wf1, m_wf2 = (numpy.asarray(w, dtype=int) for w in wsample_ph.T)
+        else:
+            wf1, wf2, wb = (numpy.asarray(w, dtype=int) for w in wsample_ph)
+            assert numpy.all(wf1 % 2 != 0) and numpy.all(wf2 % 2 != 0) and numpy.all(wb % 2 == 0)
+            m_wb, m_wf1, m_wf2 = wb // 2, (wf1 - 1) // 2, (wf2 - 1) // 2
+        file_freqs = os.path.abspath("freqs_g2.npy")
+        # (wb, wf1, wf2) in Matsubara indices: nu = (2n+1)pi/beta, Omega = 2m pi/beta
+        numpy.save(file_freqs, numpy.array([m_wb, m_wf1, m_wf2]))
+
+        only_chiloc = bool(params_kw.get('only_chiloc', False))
+        save_chiloc = parse_save_chiloc(params_kw.get('save_chiloc', 'default'), default=True)
+        compute_chiloc = (save_chiloc or only_chiloc) and num_wb > 0
+
+        params = self._g2_params(params_kw)
+        if only_chiloc:
+            params['g2_mode'] = None
+        else:
+            params['g2_mode'] = 'sparse'
+            params['g2_file_freqs'] = file_freqs
+        params['chiloc_num_wb'] = num_wb if compute_chiloc else 0
+
+        self.solve(rot, mpirun_command, params)
+
+        xloc = None if only_chiloc else self._load_dict("xloc")
+        chiloc = self._load_dict("chiloc") if compute_chiloc else None
+        return xloc, chiloc
 
     def name(self):
         return "scipy/sparse"
