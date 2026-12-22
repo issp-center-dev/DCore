@@ -14,6 +14,8 @@ Features
 
 - Optional GPU acceleration of the full diagonalization by CuPy.
 
+- Two-particle Green's function :math:`X_\mathrm{loc}` and local susceptibility :math:`\chi_\mathrm{loc}` in the particle-hole channel for ``dcore_bse`` / ChiQ (see :ref:`scipy_two_particle`).
+
 Install
 -------
 
@@ -43,6 +45,7 @@ Parameters for this solver are as follows:
     # check_n_eigen{bool} = False
     # check_orthonormality{bool} = False
     # gpu{bool} = False
+    # omp_num_threads{int} = 4
 
 The first two parameters are mandatory. The remaining parameters, which are commented out, are optional.
 
@@ -62,6 +65,27 @@ The table below shows the detailed description of the parameters.
     "check_n_eigen", "bool", "True", "If True (default), calculation stops if ``n_eigen`` is not sufficient. Note that, even if this check is passed, ``n_eigen`` may be insufficient. One should check the convergence of the Green's function by increasing ``n_eigen``."
     "check_orthonormality", "bool", "True", "If True (default), orthonormality of the eigenvectors is checked. If the check fails, calculation stops."
     "gpu", "bool", "False", "If True, the full diagonalization (blocks of dimension up to ``dim_full_diag``) and the Green's function evaluation from their eigenstates run on a CUDA GPU via CuPy. Blocks treated by the sparse solvers stay on the CPU. If CuPy or a usable GPU is not available, a warning is issued and the calculation continues on the CPU. Results agree with the CPU calculation within numerical precision."
+    "omp_num_threads", "int", "None", "Number of threads of BLAS/LAPACK (``OMP_NUM_THREADS``) in the solver. If not given, ``OMP_NUM_THREADS`` in the environment is used, or min(number of available cores, 4) if it is not set. A multithreaded BLAS using all cores can be very slow on a node shared with other jobs."
+    "g2_weight_threshold", "float", "1e-10", "Only for two-particle quantities. Threshold for the Boltzmann weight. Pairs of eigenstates whose Boltzmann weights are both smaller than this value are skipped. Particle-number sectors without states above this value are regarded as thermally empty. If ``weight_threshold`` is not given explicitly, the same value is also used for the single-particle Green's function computed in the same run."
+    "g2_max_block_dim", "int", "5000", "Only for two-particle quantities. Maximum dimension of a particle-number sector that is fully diagonalized. The calculation stops if a required sector is larger."
+
+.. _scipy_two_particle:
+
+Two-particle Green's function
+-----------------------------
+
+The solver computes the local two-particle Green's function in the particle-hole channel and the local susceptibility, which are used by ``dcore_bse`` and the ChiQ package (``calc_Xloc_ph`` and ``calc_Xloc_ph_sparse``):
+
+.. math::
+
+    X^\mathrm{loc}_{pqrs}(i\nu, i\nu', i\Omega) = \langle c^\dagger_p ; c_q ; c^\dagger_s ; c_r \rangle, \qquad
+    \chi^\mathrm{loc}_{pqrs}(i\Omega) = \langle c^\dagger_p c_q ; c^\dagger_s c_r \rangle .
+
+The definitions follow ``note/bse.tex`` and are the same as those of the :doc:`pomerol solver<../pomerol/pomerol>`. :math:`X^\mathrm{loc}` includes the disconnected part, and :math:`\chi^\mathrm{loc}` is the connected part.
+
+The quantities are evaluated from the Lehmann representation using all eigenstates in the particle-number sectors :math:`N_\mathrm{th}-2, \ldots, N_\mathrm{th}+2`, where :math:`N_\mathrm{th}` are the sectors containing thermally occupied states. These sectors are fully diagonalized (see ``g2_max_block_dim``). Terms with vanishing energy denominators (degenerate eigenstates at a vanishing bosonic frequency) are included exactly. No additional input parameter is necessary; the number of frequencies is given in the ``[bse]`` block.
+
+Computational cost grows quickly with the number of bath sites. As a guide, one orbital with three bath sites (256 states) and ``num_wf = 20``, ``num_wb = 5`` takes about half a minute for all spin components on a single node.
 
 Standard output
 ----------------
@@ -240,10 +264,11 @@ Output file
   .. code-block:: text
 
     # The i-th digit from the left of the 10-dimensional Fock state
-    # indicates whether (spin, site) state is occupied (1) or empty (0).
-    # 'site' includes bath sites (b) after Wannier orbitals (w).
+    # indicates whether the i-th single-particle state (i = 0, 1, ...) is occupied (1) or empty (0).
+    # The order is the same as in H0: impurity orbitals (w) first, then bath sites (b).
+    # Without spin-orbit coupling, it reads
     #
-    #   w1+ w2+ ... b1+ b2+ ... w1- w2- ... b1- b2- ...
+    #   w1+ w2+ ... w1- w2- ... b1+ b2+ ... b1- b2- ...
     #
     # E=-2.00000000e+01, N=5
      |0000011111> 1.00000000e+00
