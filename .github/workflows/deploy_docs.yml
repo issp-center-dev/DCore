@@ -80,13 +80,27 @@ jobs:
           git config --local user.name "${GIT_USER}"
           git config --local user.email "${GIT_EMAIL}"
           git remote set-url origin git@github.com:${GITHUB_REPOSITORY}.git
-          git add ${TARGET_NAME}
-          if git commit -m "Deploy docs to ${TARGET_NAME} by GitHub Actions triggered by ${GITHUB_SHA}"
-          then
-            # Commit first, then rebase on any concurrent remote updates so the
-            # working tree is clean when we pull (avoids the overwrite abort).
-            git pull --rebase origin gh-pages
-            git push origin gh-pages
-          else
+          git add -A ${TARGET_NAME}
+          status=0
+          git diff --cached --quiet || status=$?
+          if [ ${status} -eq 0 ]; then
             echo "Nothing to deploy"
+            exit 0
+          elif [ ${status} -ne 1 ]; then
+            exit ${status}
           fi
+          git commit -m "Deploy docs to ${TARGET_NAME} by GitHub Actions triggered by ${GITHUB_SHA}"
+          # Commit first, then rebase on any concurrent remote updates so the
+          # working tree is clean when we pull (avoids the overwrite abort).
+          # Retry if a run of another workflow (examples) pushed in between.
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase origin gh-pages
+            if git push origin gh-pages; then
+              break
+            fi
+            if [ ${attempt} -eq 5 ]; then
+              echo "Failed to push to gh-pages"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
