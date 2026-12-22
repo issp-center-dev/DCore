@@ -681,10 +681,11 @@ def main():
     with open("eigenvectors.dat", "w") as f:
         length = 2*n_sites
         f.write(f"# The i-th digit from the left of the {length}-dimensional Fock state\n")
-        f.write(f"# indicates whether (spin, site) state is occupied (1) or empty (0).\n")
-        f.write(f"# 'site' includes bath sites (b) after Wannier orbitals (w).\n")
+        f.write(f"# indicates whether the i-th single-particle state (i = 0, 1, ...) is occupied (1) or empty (0).\n")
+        f.write(f"# The order is the same as in H0: impurity orbitals (w) first, then bath sites (b).\n")
+        f.write(f"# Without spin-orbit coupling, it reads\n")
         f.write(f"#\n")
-        f.write(f"#   w1+ w2+ ... b1+ b2+ ... w1- w2- ... b1- b2- ...\n")
+        f.write(f"#   w1+ w2+ ... w1- w2- ... b1+ b2+ ... b1- b2- ...\n")
         f.write(f"#\n")
         for eig in eigs:
             # print(eig)
@@ -812,6 +813,128 @@ def main():
     np.save("gf", gf)
 
     # ----------------------------------------------------------------
+    # Two-particle Green's function and susceptibility (optional)
+
+    g2_mode = params.get('g2_mode', None)
+    chiloc_num_wb = params.get('chiloc_num_wb', 0)
+    if g2_mode is not None or chiloc_num_wb > 0:
+        calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims,
+                          particle_numbers, eigvals, eigvecs, hamils, Cdags, Cs)
+
+    # ----------------------------------------------------------------
+
+
+def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims,
+                      particle_numbers, eigvals, eigvecs, hamils, Cdags, Cs):
+    """
+    Compute X_loc (p-h channel) and chi_loc using the Lehmann representation.
+
+    All eigenstates in the particle-number sectors N_th - 2, ..., N_th + 2 are
+    needed, where N_th are the sectors that contain thermally occupied states.
+    These sectors are fully diagonalized here.
+
+    Output files:
+        xloc_keys.npy, xloc.npy     : keys (n_keys, 4) and data (n_keys, ...)
+        chiloc_keys.npy, chiloc.npy : keys (n_keys, 4) and data (n_keys, chiloc_num_wb)
+    """
+    from dcore.impurity_solvers.ed_two_particle import (
+        EigenSystem, BlockOperator, xloc_ph, xloc_ph_box, chiloc_ph, ph_keys)
+
+    g2_mode = params.get('g2_mode', None)
+    chiloc_num_wb = params.get('chiloc_num_wb', 0)
+    weight_threshold = params.get('g2_weight_threshold', 1e-10)
+    max_block_dim = params.get('g2_max_block_dim', 5000)
+
+    print("\nCalculating two-particle quantities...", flush=True)
+    timer = Timer(prefix="Time: ")
+
+    # Sectors with thermally occupied states
+    e_min = min(np.min(eigvals[N]) for N in particle_numbers)
+    Ns_thermal = [N for N in particle_numbers
+                  if np.max(np.exp(-beta * (eigvals[N] - e_min))) > weight_threshold]
+    n_max = 2 * n_sites
+    Ns = set()
+    width = 2 if g2_mode is not None else 0
+    for N in Ns_thermal:
+        Ns.update(range(max(0, N - width), min(n_max, N + width) + 1))
+    Ns = sorted(Ns)
+    print(f" Sectors with thermal states: {Ns_thermal}")
+    print(f" Sectors used for two-particle quantities: {Ns}")
+
+    # Full diagonalization in each sector
+    E_blocks, U_blocks = [], []
+    for N in Ns:
+        if dims[N] > max_block_dim:
+            print(f"ERROR: dimension of the N={N} sector ({dims[N]}) exceeds g2_max_block_dim={max_block_dim}.",
+                  file=sys.stderr)
+            print("  Two-particle quantities require full diagonalization. Reduce n_bath or increase g2_max_block_dim.",
+                  file=sys.stderr)
+            sys.exit(1)
+        if eigvals[N] is not None and eigvals[N].size == dims[N]:
+            e, u = eigvals[N], eigvecs[N]
+        else:
+            print(f" full diagonalization: N={N} (dim={dims[N]})", flush=True)
+            e, u = scipy.linalg.eigh(hamils[N].toarray())
+        E_blocks.append(np.asarray(e))
+        U_blocks.append(u)
+    eig = EigenSystem(E_blocks, beta)
+    block_of = {N: b for b, N in enumerate(Ns)}
+    print(f" Number of states: {sum(eig.dims)}")
+
+    # Operators in the eigenbasis
+    #   Cdags[N, i] : Fock-basis matrix from sector N to N+1
+    cdag = []
+    for i in range(n_flavors):
+        mats = {}
+        for N in Ns:
+            if N + 1 in block_of and Cdags[N, i] is not None:
+                b, bt = block_of[N], block_of[N + 1]
+                mats[b] = (bt, U_blocks[bt].conj().T @ (Cdags[N, i] @ U_blocks[b]))
+        cdag.append(BlockOperator(mats))
+    c = [op.dagger() for op in cdag]
+
+    spin_conserve = bool(flag_spin_conserve)
+    keys = ph_keys(n_flavors, spin_conserve)
+    g2_kwargs = dict(weight_threshold=weight_threshold)
+
+    # X_loc
+    if g2_mode == 'box':
+        num_wf = params['g2_num_wf']
+        num_wb = params['g2_num_wb']
+        print(f" X_loc: box sampling, num_wf={num_wf}, num_wb={num_wb}, {len(keys)} components", flush=True)
+        xloc = xloc_ph_box(eig, cdag, c, keys, num_wf, num_wb, **g2_kwargs)
+    elif g2_mode == 'sparse':
+        freqs = np.load(params['g2_file_freqs'])   # (3, n): (wb, wf1, wf2) Matsubara indices
+        print(f" X_loc: {freqs.shape[1]} sampling points, {len(keys)} components", flush=True)
+        xloc = xloc_ph(eig, cdag, c, keys, freqs[0], freqs[1], freqs[2], **g2_kwargs)
+    elif g2_mode is not None:
+        raise ValueError(f"Invalid g2_mode: {g2_mode}")
+    if g2_mode is not None:
+        np.save("xloc_keys", np.array(keys, dtype=int).reshape(-1, 4))
+        np.save("xloc", np.array([xloc[k] for k in keys]))
+        timer.print()
+
+    # chi_loc
+    if chiloc_num_wb > 0:
+        print(f" chi_loc: num_wb={chiloc_num_wb}", flush=True)
+        quad = {}
+        for i in range(n_flavors):
+            for j in range(n_flavors):
+                q = []
+                for N in Ns:
+                    b = block_of[N]
+                    if N >= 1 and Cs[N, j] is not None and Cdags[N - 1, i] is not None:
+                        m = Cdags[N - 1, i] @ (Cs[N, j] @ U_blocks[b])
+                        q.append(U_blocks[b].conj().T @ m)
+                    else:
+                        q.append(np.zeros((eig.dims[b], eig.dims[b])))
+                quad[(i, j)] = q
+        chiloc = chiloc_ph(eig, quad, keys, chiloc_num_wb)
+        np.save("chiloc_keys", np.array(keys, dtype=int).reshape(-1, 4))
+        np.save("chiloc", np.array([chiloc[k] for k in keys]))
+
+    print("\nFinish two-particle quantities", flush=True)
+    timer.print()
 
 
 if __name__ == '__main__':
