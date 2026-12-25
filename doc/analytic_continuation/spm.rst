@@ -32,10 +32,18 @@ The parameters for the SpM method are specified in the ``[post.anacont.spm]`` bl
 
 ``n_matsubara`` is the number of Matsubara frequencies used. When it is larger than the number of the data obtained by the DMFT calculation, the number of the data is used.
 ``n_tau`` is the number of imaginary time points. If negative or omitted, it will be determined from the size of :math:`\Sigma(i\omega_n)` .
-``n_tail`` is the number of the last Matsubara frequencies used for the tail fitting, :math:`\Sigma(i\omega_n) \sim a/i\omega_n`.
+``n_tail`` is the number of the last Matsubara frequencies used for the tail fitting, :math:`\Sigma(i\omega_n) \sim c_0 + c_1/i\omega_n`.
+``tail_order`` is the highest order :math:`k` of :math:`c_k/(i\omega_n)^k` in the tail fitting (1, 2, or 3; the default is 1).
+A higher order reduces the error of :math:`\Sigma(\tau)` near :math:`\tau=0` and :math:`\beta`, but amplifies the noise of the data.
+Use it with a large ``n_tail`` (a few hundred) unless the data are free of noise.
 ``n_sv`` is the number of singular values used after truncation.
 ``lambda`` is the coefficient of the L1 regularization term in the optimization.
-``solver`` specifies the solver for the optimization.
+``positivity`` specifies where the non-negativity of the spectral function is imposed.
+With ``basis`` (default), it is imposed on the expansion in the ``n_sv`` singular vectors, which gives smooth spectra but cannot represent sharp peaks.
+With ``grid``, it is imposed at each energy, which can represent isolated levels such as those in the self-energy of a Mott insulator, but may split a broad spectrum into spurious peaks.
+``grid`` needs a smaller ``lambda`` than ``basis``. Start from about ``1e-7`` and check how the result depends on it: a larger value shifts the peaks, and a much smaller one makes the result unstable against noise.
+With ``grid``, ``n_sv`` is not a parameter to be tuned. Choose it so that the smallest singular value retained is about ``1e-10`` of the largest one, and check that the result does not change with it.
+``solver`` specifies the solver for the optimization. If omitted, it is chosen by CVXPY for ``basis``, and CLARABEL is used for ``grid`` if it is installed.
 
 The parameter of the solver can be specified in the ``[post.anacont.spm.solver]`` block.
 In this block, the format of ``name{type} = value`` should be used, for example, ``max_iters{int} = 100``.

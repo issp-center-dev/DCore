@@ -157,9 +157,11 @@ def create_parser(target_sections=None):
     parser.add_option("post.anacont.spm", "n_matsubara", int, 100000, "number of tau points")
     parser.add_option("post.anacont.spm", "n_tau", int, -1, "number of tau points")
     parser.add_option("post.anacont.spm", "n_tail", int, 10, "number of matsubara points for tail-fitting")
+    parser.add_option("post.anacont.spm", "tail_order", int, 1, "highest order of 1/(i omega_n) in tail-fitting (1, 2 or 3)")
     parser.add_option("post.anacont.spm", "n_sv", int, 50, "number of singular values to be used")
     parser.add_option("post.anacont.spm", "lambda", float, 1e-5, "coefficient of L1 regularization")
-    parser.add_option("post.anacont.spm", "solver", str, "", "cvxpy solver for solving spm. Empty string means default solver of cvxpy.")
+    parser.add_option("post.anacont.spm", "positivity", str, "basis", "where the non-negativity of the spectral function is imposed: basis (expansion in the retained singular vectors) or grid (each energy)")
+    parser.add_option("post.anacont.spm", "solver", str, "", "cvxpy solver for solving spm. Empty string means default solver of cvxpy (CLARABEL for positivity = grid).")
     parser.add_option("post.anacont.spm", "verbose_opt", bool, False, "show optimization progress")
     parser.add_option("post.anacont.spm", "show_fit", bool, False, "plot result of tail-fitting")
 
