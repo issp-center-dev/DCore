@@ -238,6 +238,7 @@ def calc_gf_Lehmann(iws, Cdag, spin_conserve, eigvec, E_n, eigvals_ex, eigvecs_e
 # by solving linear equations
 def calc_gf_iterative(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, solver):
     n_flavors = Cdag.size
+    n_orb = n_flavors // 2
     n_iw = iws.size
     dim_ex = hamil_ex.shape[0]
     assert hamil_ex.shape == (dim_ex, dim_ex)
@@ -275,7 +276,7 @@ def calc_gf_iterative(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, solve
 
             for i in range(n_flavors):
                 if spin_conserve:
-                    if i // 2 != j // 2:  # skip different spins
+                    if i // n_orb != j // n_orb:  # skip different spins
                         continue
 
                 if i == j:
@@ -293,6 +294,7 @@ def calc_gf_iterative(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, solve
 # by self-implemented Lanczos code with continued fraction
 def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv):
     n_flavors = Cdag.size
+    n_orb = n_flavors // 2
     n_iw = iws.size
     dim_ex = hamil_ex.shape[0]
     assert hamil_ex.shape == (dim_ex, dim_ex)
@@ -327,7 +329,7 @@ def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv):
             continue
 
         if spin_conserve:
-            if i // 2 != j // 2:  # skip different spins
+            if i // n_orb != j // n_orb:  # skip different spins
                 continue
 
         # (c_i^+ + c_j^+) |n>  for particle excitation
