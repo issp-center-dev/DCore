@@ -16,6 +16,8 @@ Features
 
 - Two-particle Green's function :math:`X_\mathrm{loc}` and local susceptibility :math:`\chi_\mathrm{loc}` in the particle-hole channel for ``dcore_bse`` / ChiQ (see :ref:`scipy_two_particle`).
 
+- Self-energy on the real-frequency axis without analytic continuation (see :ref:`scipy_real_frequency`).
+
 Install
 -------
 
@@ -86,6 +88,15 @@ The definitions follow ``note/bse.tex`` and are the same as those of the :doc:`p
 The quantities are evaluated from the Lehmann representation using all eigenstates in the particle-number sectors :math:`N_\mathrm{th}-2, \ldots, N_\mathrm{th}+2`, where :math:`N_\mathrm{th}` are the sectors containing thermally occupied states. These sectors are fully diagonalized (see ``g2_max_block_dim``). Terms with vanishing energy denominators (degenerate eigenstates at a vanishing bosonic frequency) are included exactly. No additional input parameter is necessary; the number of frequencies is given in the ``[bse]`` block.
 
 Computational cost grows quickly with the number of bath sites. As a guide, one orbital with three bath sites (256 states) and ``num_wf = 20``, ``num_wb = 5`` takes about half a minute for all spin components on a single node.
+
+.. _scipy_real_frequency:
+
+Real-frequency self-energy
+--------------------------
+
+The self-energy :math:`\Sigma(\omega+i\eta)` can be computed directly by setting ``solver = impurity_solver`` in the ``[post.anacont]`` block and running ``dcore_anacont``. See :doc:`/analytic_continuation/impurity_solver` for details.
+
+If the dimension of the :math:`N \pm 1`-particle states does not exceed ``dim_full_diag``, the Lehmann representation is used. Otherwise, the Lanczos method (continued fraction) with 500 steps is used irrespective of ``gf_solver``.
 
 Standard output
 ----------------

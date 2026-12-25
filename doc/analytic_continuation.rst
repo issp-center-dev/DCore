@@ -10,6 +10,13 @@ The program ``dcore_anacont`` performs the analytic continuation with the Pade a
    analytic_continuation/pade
    analytic_continuation/spm
 
+Some impurity solvers can compute the self-energy directly on the real-frequency axis. In this case, no analytic continuation is necessary.
+
+.. toctree::
+   :maxdepth: 1
+
+   analytic_continuation/impurity_solver
+
 
 Users can also use external codes for the analytic continuation.
 

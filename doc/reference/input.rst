@@ -18,6 +18,7 @@ The following table shows which blocks are used by each program.
     [post.check]        ,     ,    , Yes,    , 
     [post.anacont]      ,     ,    ,    , Yes, 
     [post.anacont.pade] ,     ,    ,    , Yes, 
+    [post.anacont.impurity_solver] ,     ,    ,    , Yes, 
     [post.anacont.spm]  ,     ,    ,    , Yes, 
     [post.spectrum]     ,     ,    ,    ,    , Yes
     [mpi]               ,     , Yes,    ,    , Yes
@@ -133,6 +134,14 @@ This block includes parameters that are solely used by ``dcore_anacont``.
 This block includes parameters that are solely used by ``dcore_anacont`` when ``solver = pade`` in ``[post.anacont]``.
 
 .. include:: post.anacont.pade_desc.txt
+
+[post.anacont.impurity_solver] block
+------------------------------------
+
+This block includes parameters that are solely used by ``dcore_anacont`` when ``solver = impurity_solver`` in ``[post.anacont]``.
+The blocks ``[impurity_solver]`` and ``[mpi]`` are also read in this case.
+
+.. include:: post.anacont.impurity_solver_desc.txt
 
 [post.anacont.spm] block
 ---------------------------
