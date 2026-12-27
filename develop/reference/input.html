@@ -673,20 +673,30 @@ For details, see <a class="reference internal" href="../impuritysolvers.html"><s
 <td><p>10</p></td>
 <td><p>number of matsubara points for tail-fitting</p></td>
 </tr>
-<tr class="row-odd"><td><p>n_sv</p></td>
+<tr class="row-odd"><td><p>tail_order</p></td>
+<td><p>Integer</p></td>
+<td><p>1</p></td>
+<td><p>highest order of 1/(i omega_n) in tail-fitting (1, 2 or 3)</p></td>
+</tr>
+<tr class="row-even"><td><p>n_sv</p></td>
 <td><p>Integer</p></td>
 <td><p>50</p></td>
 <td><p>number of singular values to be used</p></td>
 </tr>
-<tr class="row-even"><td><p>lambda</p></td>
+<tr class="row-odd"><td><p>lambda</p></td>
 <td><p>Float</p></td>
 <td><p>1e-05</p></td>
 <td><p>coefficient of L1 regularization</p></td>
 </tr>
+<tr class="row-even"><td><p>positivity</p></td>
+<td><p>String</p></td>
+<td><p>basis</p></td>
+<td><p>where the non-negativity of the spectral function is imposed: basis (expansion in the retained singular vectors) or grid (each energy)</p></td>
+</tr>
 <tr class="row-odd"><td><p>solver</p></td>
 <td><p>String</p></td>
 <td></td>
-<td><p>cvxpy solver for solving spm. Empty string means default solver of cvxpy.</p></td>
+<td><p>cvxpy solver for solving spm. Empty string means default solver of cvxpy (CLARABEL for positivity = grid).</p></td>
 </tr>
 <tr class="row-even"><td><p>verbose_opt</p></td>
 <td><p>Bool</p></td>
