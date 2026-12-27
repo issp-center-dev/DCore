@@ -46,6 +46,7 @@
 <div class="math notranslate nohighlight">
 \[\Sigma(\tau) = \int_{-\infty}^{\infty} d\omega \frac{e^{-\tau \omega}}{1+e^{-\beta\omega}} \rho(\omega)\]</div>
 <p>where <span class="math notranslate nohighlight">\(\Sigma(\tau)\)</span> is the self-energy in imaginary time and <span class="math notranslate nohighlight">\(\rho(\omega) = -\mathrm{Im}\Sigma(\omega)/\pi\)</span> is the spectral function in real frequency.
+For the off-diagonal elements, see <a class="reference internal" href="#off-diagonal-elements">Off-diagonal elements</a>.
 The real part of the self-energy is obtained by the Kramers-Kronig transformation from the imaginary part.</p>
 <p>In <a class="reference external" href="https://journals.aps.org/pre/abstract/10.1103/PhysRevE.95.061302">the SpM method</a>, the kernel matrix of the integral equation, <span class="math notranslate nohighlight">\(e^{-\tau\omega}/(1+e^{-\beta\omega})\)</span> is decomposed by the singular value decomposition (SVD),
 and the self-energies <span class="math notranslate nohighlight">\(\Sigma(\tau)\)</span> and <span class="math notranslate nohighlight">\(\Sigma(\omega)\)</span> are transformed by the left and right singular vectors, respectively.</p>
@@ -82,6 +83,16 @@ In this block, the format of <code class="docutils literal notranslate"><span cl
 Available types are <code class="docutils literal notranslate"><span class="pre">int</span></code>, <code class="docutils literal notranslate"><span class="pre">float</span></code>, and <code class="docutils literal notranslate"><span class="pre">str</span></code>.
 Available parameters depend on the solver used.
 For details of solvers, see <a class="reference external" href="https://www.cvxpy.org/tutorial/solvers/index.html">the CVXPY documentation</a>.</p>
+<section id="off-diagonal-elements">
+<h2>Off-diagonal elements<a class="headerlink" href="#off-diagonal-elements" title="Link to this heading">¶</a></h2>
+<p>For multi-orbital systems, the spectral function is the matrix <span class="math notranslate nohighlight">\(\rho(\omega) = \mathrm{i}[\Sigma(\omega)-\Sigma^{\dagger}(\omega)]/(2\pi)\)</span>.
+Its diagonal elements are non-negative in any basis, while the off-diagonal elements <span class="math notranslate nohighlight">\(\rho_{ab}(\omega)\)</span> can have either sign or be complex.
+The off-diagonal elements are therefore obtained from the difference between the diagonal elements in the bases <span class="math notranslate nohighlight">\((|a\rangle \pm |b\rangle)/\sqrt{2}\)</span> and between those in <span class="math notranslate nohighlight">\((|a\rangle \pm \mathrm{i}|b\rangle)/\sqrt{2}\)</span>, each of which is continued separately with the non-negativity.</p>
+<ul class="simple">
+<li><p>Each pair of orbitals needs two continuations for the symmetric part <span class="math notranslate nohighlight">\((\Sigma_{ab}+\Sigma_{ba})/2\)</span> and two for the antisymmetric part <span class="math notranslate nohighlight">\((\Sigma_{ab}-\Sigma_{ba})/2\)</span>. A part is skipped only if it is exactly zero. Elements that vanish by symmetry but contain statistical noise are not skipped. Use <code class="docutils literal notranslate"><span class="pre">symmetry_generators</span></code> in the <code class="docutils literal notranslate"><span class="pre">[control]</span></code> block of <code class="docutils literal notranslate"><span class="pre">dcore</span></code> to remove them.</p></li>
+<li><p>The matrix <span class="math notranslate nohighlight">\(\rho(\omega)\)</span> is not guaranteed to be positive semidefinite at each energy. With <code class="docutils literal notranslate"><span class="pre">positivity</span> <span class="pre">=</span> <span class="pre">grid</span></code> in particular, the positions of the same peak in the separate continuations can differ by one energy point. The weight of a peak in <span class="math notranslate nohighlight">\(\rho_{ab}(\omega)\)</span> is then obtained only after integration over the width of the peak. If this causes spurious structures in the results of <code class="docutils literal notranslate"><span class="pre">dcore_spectrum</span></code>, try <code class="docutils literal notranslate"><span class="pre">broadening</span></code> in the <code class="docutils literal notranslate"><span class="pre">[post.spectrum]</span></code> block or <code class="docutils literal notranslate"><span class="pre">positivity</span> <span class="pre">=</span> <span class="pre">basis</span></code>.</p></li>
+</ul>
+</section>
 <section id="example">
 <h2>Example<a class="headerlink" href="#example" title="Link to this heading">¶</a></h2>
 <p>The following input file is used to perform a DMFT calculation of a Hubbard model on a square lattice with the Pomerol solver and an analytic continuation of the self-energy with the SpM method:</p>
