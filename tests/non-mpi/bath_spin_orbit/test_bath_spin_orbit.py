@@ -82,6 +82,10 @@ def test_noninteracting(tmp_path, monkeypatch, solver, run, n_orb, n_bath, spin_
     # all the levels hybridize with different strengths
     delta = sum(np.diag(v ** 2 * (1 + 0.2 * np.arange(n))) / (IW[:, None, None] - e)
                 for v, e in [(0.6, -0.7), (0.4, 0.9)][:n_bath])
+    if spin_orbit:
+        # mix the spins so that Delta is not symmetric: Delta_{ab} != Delta_{ba}
+        rot = np.kron([[0.8, 0.6j], [0.6j, 0.8]], np.eye(n_orb))
+        delta = rot @ delta @ rot.conj().T if n_bath else delta
     g0 = np.linalg.inv(IW[:, None, None] * np.eye(n) - level - delta)
 
     if spin_orbit:
