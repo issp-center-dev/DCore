@@ -48,8 +48,8 @@ def continued_fraction(a, b):
         B_prev2 = B_prev1 / B_n
         B_prev1 = 1
 
-    # Return A_n / B_n
-    return A_prev1
+    # Return A_n / B_n (B_n = 1 except when there are only two terms)
+    return A_prev1 / B_prev1
 
 
 class LanczosEigenSolver:
@@ -67,6 +67,7 @@ class LanczosEigenSolver:
         self.max_iter = max_iter if max_iter is not None else self.n
         self.tol = tol
         self.V = None  # Lanczos basis vectors
+        self.beta_last = None  # Norm of the residual vector after the last step
 
     def _tridiagonalize(self, dim, v0=None, reorthogonalize=True):
         """
@@ -125,6 +126,7 @@ class LanczosEigenSolver:
             alphas[j] = alpha.real  # Since A is Hermitian, alpha should be real
 
             scale = max(scale, abs(alpha), beta)
+            self.beta_last = beta
             if beta <= 1e-12 * scale:  # The Krylov space is exhausted
                 alphas = alphas[:j+1]
                 betas = betas[:j]
@@ -164,7 +166,7 @@ class LanczosEigenSolver:
             eigvals = eigh_tridiagonal(alphas, betas, eigvals_only=True)
             return eigvals[:k]
 
-    def calc_gf(self, omega, v, ncv, reorthogonalize=True):
+    def calc_gf(self, omega, v, ncv, reorthogonalize=True, return_error=False):
         """
         Computes the Green's function G(w) = <v| (w-H)^{-1} |v> using the Lanczos method.
 
@@ -173,11 +175,19 @@ class LanczosEigenSolver:
         v (np.ndarray): vector, not necessarily normalized.
         ncv (int): Number of Lanczos steps.
         reorthogonalize (bool): See _tridiagonalize.
+        return_error (bool): If True, return also an estimate of the maximum error over omega (see below).
 
         Returns:
         gf (np.ndarray): Green's function G(iω_k).
+
+        The error is estimated from the residual of the linear equation (w-H)|x> = |v>, whose norm is r = beta_n |y_n|.
+        beta_n is the norm of the vector left after the last step, and y_n is the last element of (w-T)^{-1} |e_1>
+        with T being the tridiagonal matrix. The error of G is bounded by r^2 / |Im w|, if the Lanczos vectors are
+        orthogonal.
         """
         assert v.shape == (self.n,)
+        if return_error and np.any(omega.imag == 0):
+            raise ValueError("The error can be estimated only for frequencies with a finite imaginary part.")
 
         if ncv is None:
             ncv = 20  # TODO
@@ -185,7 +195,8 @@ class LanczosEigenSolver:
 
         v_norm = np.linalg.norm(v)
         if v_norm == 0:
-            return np.zeros_like(omega, dtype=complex)
+            gf = np.zeros_like(omega, dtype=complex)
+            return (gf, 0.0) if return_error else gf
 
         alphas, betas = self._tridiagonalize(ncv, v0=v, reorthogonalize=reorthogonalize)
         ncv = alphas.size  # may be smaller than the input
@@ -200,7 +211,17 @@ class LanczosEigenSolver:
         # b[0] = 0
         b[1:] = omega[None, :] - alphas[:, None]
 
-        return continued_fraction(a, b) * v_norm**2
+        gf = continued_fraction(a, b) * v_norm**2
+        if not return_error:
+            return gf
+
+        # y_n = (beta_1 / d_1) ... (beta_{n-1} / d_{n-1}) / d_n, where d_j are the pivots of the LU decomposition of w-T
+        d = b[1]
+        y = 1 / d
+        for j in range(1, ncv):
+            d = b[j + 1] - betas[j - 1]**2 / d
+            y = y * betas[j - 1] / d
+        return gf, (abs(self.beta_last * v_norm * y)**2 / abs(omega.imag)).max()
 
 
 

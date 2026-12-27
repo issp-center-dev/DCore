@@ -142,7 +142,7 @@ def _load_symm_generators(input_str, spin_orbit, dim_sh):
 
     """
     nsh = len(dim_sh)
-    results = [[]] * nsh
+    results = [[] for _ in range(nsh)]
 
     if input_str == '' or input_str == 'None':
         return results

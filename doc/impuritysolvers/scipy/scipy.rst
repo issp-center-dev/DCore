@@ -48,6 +48,7 @@ Parameters for this solver are as follows:
     # check_orthonormality{bool} = False
     # gpu{bool} = False
     # omp_num_threads{int} = 4
+    # ncv_omega{int} = 500
 
 The first two parameters are mandatory. The remaining parameters, which are commented out, are optional.
 
@@ -70,6 +71,7 @@ The table below shows the detailed description of the parameters.
     "omp_num_threads", "int", "None", "Number of threads of BLAS/LAPACK (``OMP_NUM_THREADS``) in the solver. If not given, ``OMP_NUM_THREADS`` in the environment is used, or min(number of available cores, 4) if it is not set. A multithreaded BLAS using all cores can be very slow on a node shared with other jobs."
     "g2_weight_threshold", "float", "1e-10", "Only for two-particle quantities. Threshold for the Boltzmann weight. Pairs of eigenstates whose Boltzmann weights are both smaller than this value are skipped. Particle-number sectors without states above this value are regarded as thermally empty. If ``weight_threshold`` is not given explicitly, the same value is also used for the single-particle Green's function computed in the same run."
     "g2_max_block_dim", "int", "5000", "Only for two-particle quantities. Maximum dimension of a particle-number sector that is fully diagonalized. The calculation stops if a required sector is larger."
+    "ncv_omega", "int", "500", "Only for the :ref:`real-frequency self-energy <scipy_real_frequency>`. Number of Lanczos steps."
 
 .. _scipy_two_particle:
 
@@ -96,7 +98,7 @@ Real-frequency self-energy
 
 The self-energy :math:`\Sigma(\omega+i\eta)` can be computed directly by setting ``solver = impurity_solver`` in the ``[post.anacont]`` block and running ``dcore_anacont``. See :doc:`/analytic_continuation/impurity_solver` for details.
 
-If the dimension of the :math:`N \pm 1`-particle states does not exceed ``dim_full_diag``, the Lehmann representation is used. Otherwise, the Lanczos method (continued fraction) with 500 steps is used irrespective of ``gf_solver``.
+If the dimension of the :math:`N \pm 1`-particle states does not exceed ``dim_full_diag``, the Lehmann representation is used. Otherwise, the Lanczos method (continued fraction) is used irrespective of ``gf_solver``. The number of steps is given by ``ncv_omega``. More steps are necessary for smaller ``eta`` and for more bath sites. The relative error of the Green's function is estimated from the residual of the last step and printed. If it exceeds 1e-2, a warning is printed as well. Increase ``ncv_omega`` in this case. If the warning remains, increase ``eta``.
 
 Standard output
 ----------------

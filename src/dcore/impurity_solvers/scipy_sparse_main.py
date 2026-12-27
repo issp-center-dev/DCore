@@ -1,6 +1,7 @@
 import numpy as np
 import scipy.sparse as sp
 import scipy.linalg
+import scipy.sparse.linalg
 import argparse
 import inspect
 import json
@@ -292,7 +293,7 @@ def calc_gf_iterative(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, solve
 # Compute
 #   <n| c_i (iw - H + E_n) c_j^+ |n>
 # by self-implemented Lanczos code with continued fraction
-def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv, reorthogonalize=True):
+def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv, reorthogonalize=True, return_error=False):
     n_flavors = Cdag.size
     n_orb = n_flavors // 2
     n_iw = iws.size
@@ -300,6 +301,8 @@ def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv, re
     assert hamil_ex.shape == (dim_ex, dim_ex)
 
     gf = np.zeros((n_flavors, n_flavors, n_iw), dtype=complex)
+    errors = []  # of each call of _calc_gf, starting from the diagonal elements
+    errors_offdiag = []
 
     # cdag_i = c_i^+ |n>  for a given (j, n)
     cdag_i = np.empty((n_flavors, dim_ex), dtype=complex)
@@ -312,7 +315,11 @@ def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv, re
     def _calc_gf(cdag_i_n):
         # cdag_i_n = c_i^+ |n>
         lan = LanczosEigenSolver(hamil_ex)
-        _gf = lan.calc_gf(pm * iws + E_n, cdag_i_n, ncv=ncv, reorthogonalize=reorthogonalize)
+        _gf = lan.calc_gf(pm * iws + E_n, cdag_i_n, ncv=ncv, reorthogonalize=reorthogonalize,
+                          return_error=return_error)
+        if return_error:
+            _gf, error = _gf
+            errors.append(error)
         del lan
         return pm * _gf
 
@@ -347,8 +354,11 @@ def calc_gf_lanczos(iws, Cdag, spin_conserve, eigvec, E_n, hamil_ex, pm, ncv, re
 
         gf[i, j] = (F_ij_1 - 1j * F_ij_2) / 2   # [j, i] for hole
         gf[j, i] = (F_ij_1 + 1j * F_ij_2) / 2   # [i, j] for hole
+        if return_error:
+            # |(F_1 -+ i F_2)/2 - (1 -+ i)(G_ii + G_jj)/2|
+            errors_offdiag.append(sum(errors[-2:]) / 2 + (errors[i] + errors[j]) / np.sqrt(2))
 
-    return gf
+    return (gf, max(errors[:n_flavors] + errors_offdiag)) if return_error else gf
 
 
 # LAPACK drivers accepted by scipy.linalg.eigh for a standard eigenproblem
@@ -749,6 +759,7 @@ def main():
             raise ValueError(f"eta must be positive, got {params['eta']}")
         omega = np.linspace(params['omega_min'], params['omega_max'], n_omega) + 1j * params['eta']
         gf_w = np.zeros((n_flavors, n_flavors, n_omega), dtype=complex)
+        gf_w_error = 0.0
 
     print("\nCalculating impurity Green's function...", flush=True)
     timer.restart()
@@ -818,8 +829,9 @@ def main():
                         # Linear equations are ill-conditioned near the real axis.
                         # The Lanczos method gives all the frequencies at once.
                         print("  Use the Lanczos method for real frequencies", flush=True)
-                        gf_w_1 = calc_gf_lanczos(omega, _Cdag, flag_spin_conserve, eigvec, E_n, hamils[N_ex], pm,
-                                                 ncv=ncv_omega, reorthogonalize=False)
+                        gf_w_1, error = calc_gf_lanczos(omega, _Cdag, flag_spin_conserve, eigvec, E_n, hamils[N_ex], pm,
+                                                 ncv=ncv_omega, reorthogonalize=False, return_error=True)
+                        gf_w_error += error * weights[n]
                         _timer.print()
 
                 if pm == -1:
@@ -837,6 +849,7 @@ def main():
     np.save("gf", gf)
     if n_omega > 0:
         np.save("gf_w", gf_w)
+        np.save("gf_w_error", gf_w_error)
 
     # ----------------------------------------------------------------
     # Two-particle Green's function and susceptibility (optional)

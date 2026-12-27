@@ -374,3 +374,66 @@ def test_real_frequency_gf_without_full_diagonalization(tmp_path, monkeypatch, g
 
     _run_main(tmp_path, monkeypatch, h0, umat, dim_full_diag=1, n_eigen=12, gf_solver=gf_solver, ncv=70, **kwargs)
     np.testing.assert_allclose(np.load('gf_w.npy'), ref, atol=1e-6)
+
+
+@pytest.mark.parametrize("reorthogonalize", [True, False])
+@pytest.mark.parametrize("n, k", [(1, 1), (2, 1), (30, 1), (30, 2)])
+def test_lanczos_gf_small_krylov_space(n, k, reorthogonalize):
+    # v consists of k eigenvectors, so that the Lanczos iteration ends after k steps
+    rng = np.random.default_rng(0)
+    evec = np.linalg.qr(rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n)))[0]
+    eigval = np.linspace(-1, 2, n) + 0.5
+    A = evec @ np.diag(eigval) @ evec.conj().T
+    coef = np.array([0.7, 0.4])[:k]
+    omega = np.array([0.5j, 1 + 0.1j, -3.0])
+    ref = sum(c ** 2 / (omega - e) for c, e in zip(coef, eigval))
+    gf = _lanczos.LanczosEigenSolver(A).calc_gf(omega, evec[:, :k] @ coef, ncv=n, reorthogonalize=reorthogonalize)
+    np.testing.assert_allclose(gf, ref, atol=1e-10)
+
+
+@pytest.mark.parametrize("ev, ncv, eta, converged", [
+    (np.array([-1.0, 1.0]), 1, 0.1, False),   # one step is not enough
+    (np.append(np.linspace(-1, 1, 200), [50.0, 90.0]), 1000, 0.003, False),   # orthogonality is lost
+    (np.linspace(-3, 3, 400), 60, 0.05, False),
+    (np.linspace(-3, 3, 400), 300, 0.1, True),
+    (np.linspace(-3, 3, 5), 100, 0.01, True),   # the Krylov space is exhausted
+])
+def test_lanczos_gf_error(ev, ncv, eta, converged):
+    v = np.random.default_rng(4).standard_normal(ev.size) + 0j
+    omega = np.linspace(-4, 4, 41) + 1j * eta
+    ref = (np.abs(v)**2 / (omega[:, None] - ev)).sum(axis=1)
+    gf, error = _lanczos_gf(sp.diags(ev).tocsr(), v, omega, ncv, reorthogonalize=False, return_error=True)
+    scale = abs(ref).max()
+    actual = abs(gf - ref).max()
+    assert (actual < 1e-6 * scale) == converged
+    assert actual <= error + 1e-9 * scale   # not underestimated
+    if converged:
+        assert error < 1e-4 * scale
+
+
+def test_lanczos_gf_error_needs_imaginary_part():
+    with pytest.raises(ValueError):
+        _lanczos_gf(sp.eye(2, format='csr'), np.array([1, 0j]), np.array([1.0 + 0j]), 2, return_error=True)
+
+
+def test_lanczos_gf_error_of_zero_vector():
+    _, error = _lanczos_gf(sp.eye(2, format='csr'), np.zeros(2, dtype=complex), np.array([1j]), 2, return_error=True)
+    assert error == 0
+
+
+def test_error_of_offdiagonal_elements(monkeypatch):
+    # The errors of the four quadratic forms are added up in the off-diagonal elements in the worst case
+    e = 0.01
+    deviations = iter([-(1 + 1j) / np.sqrt(2) * e] * 2 + [e, 1j * e])
+
+    def calc_gf(self, omega, v, ncv, reorthogonalize=True, return_error=False):
+        return np.full(omega.size, next(deviations), dtype=complex), e
+
+    monkeypatch.setattr(_solver.LanczosEigenSolver, 'calc_gf', calc_gf)
+    Cdag = np.empty(2, dtype=object)
+    Cdag[:] = [sp.csr_matrix((3, 3), dtype=complex)] * 2
+    gf, error = _solver.calc_gf_lanczos(np.array([1j]), Cdag, False, np.zeros(3), 0.0, sp.eye(3, format='csr'), 1, 2,
+                                        return_error=True)
+    actual = np.abs(gf).max()  # the exact result is zero
+    np.testing.assert_allclose(actual, (1 + np.sqrt(2)) * e)
+    np.testing.assert_allclose(error, actual)

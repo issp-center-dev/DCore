@@ -95,6 +95,83 @@ def test_anderson_model(tmp_path, monkeypatch, dim_full_diag):
     assert np.all(sigma_w.imag < 0)
 
 
+def _dense_gf_matrix(h0, U, z):
+    """<<c_i; c_j^+>>(z) for the impurity orbitals i, j = 0, 1 in the full Fock space"""
+    n = h0.shape[0]
+    cdag, sign = np.array([[0, 0], [1, 0]]), np.diag([1, -1])
+    ops = []
+    for i in range(n):
+        op = np.eye(1)
+        for m in [np.eye(2)] * i + [cdag] + [sign] * (n - i - 1):
+            op = np.kron(op, m)
+        ops.append(op)
+    H = sum(h0[i, j] * ops[i] @ ops[j].T for i, j in np.ndindex(n, n))
+    H = H + U * ops[0] @ ops[0].T @ ops[1] @ ops[1].T
+    e, v = np.linalg.eigh(H)
+    w = np.exp(-BETA * (e - e[0]))
+    w /= w.sum()
+    c = [v.conj().T @ ops[i].T @ v for i in range(2)]   # <m|c_i|n>
+    pole = e[:, None] - e[None, :]
+    num = [[c[i] * c[j].conj() * (w[:, None] + w[None, :]) for j in range(2)] for i in range(2)]
+    return np.array([[[(num[i][j] / (x + pole)).sum() for j in range(2)] for i in range(2)] for x in z])
+
+
+@pytest.mark.parametrize("n_bath", [0, 1, 2])
+def test_spin_orbit(tmp_path, monkeypatch, n_bath):
+    # single block 'ud' with a complex spin-off-diagonal level
+    monkeypatch.chdir(tmp_path)
+    np.random.seed(0)
+    U, n_iw = 2.0, 1000
+    level = np.array([[-0.8, 0.2 - 0.3j], [0.2 + 0.3j, -0.6]])
+    iw = 1j * (2 * np.arange(-n_iw, n_iw) + 1) * np.pi / BETA
+    delta = sum(v ** 2 / (iw - e) for v, e in [(0.6, -0.7), (0.4, 0.9)][:n_bath]) + 0 * iw
+    gf_struct = {'ud': [0, 1]}
+    sol = ScipySolver(BETA, gf_struct, _umat(U), n_iw)
+    G0 = make_block_gf(GfImFreq, gf_struct, BETA, n_iw)
+    G0['ud'].data[:] = np.linalg.inv((iw - delta)[:, None, None] * np.eye(2) - level)
+    sol.set_G0_iw(G0)
+    sol.solve(None, "", _params(n_bath=n_bath, weight_threshold=1e-14))
+    h0 = np.load("h0.in.npy")   # impurity orbitals first
+
+    def sigma(z):
+        g0 = np.array([np.linalg.inv(x * np.eye(h0.shape[0]) - h0)[:2, :2] for x in z])
+        return np.linalg.inv(g0) - np.linalg.inv(_dense_gf_matrix(h0, U, z))
+
+    assert abs(h0[0, 1]) > 0.1
+    np.testing.assert_allclose(sol.get_Sigma_w()['ud'].data, sigma(Z), atol=1e-8)
+    np.testing.assert_allclose(sol.get_Sigma_iw()['ud'].data[n_iw:n_iw + 10], sigma(iw[n_iw:n_iw + 10]), atol=1e-8)
+
+
+def test_spin_polarized(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    np.random.seed(0)
+    U, n_iw = 2.0, 1000
+    gf_struct = {'up': [0], 'down': [0]}
+    iw = 1j * (2 * np.arange(-n_iw, n_iw) + 1) * np.pi / BETA
+    G0 = make_block_gf(GfImFreq, gf_struct, BETA, n_iw)
+    for block, level, v, e in [('up', -1.2, 0.6, -0.7), ('down', -0.4, 0.3, 0.9)]:
+        G0[block].data[:, 0, 0] = 1 / (iw - level - v ** 2 / (iw - e))
+    sol = ScipySolver(BETA, gf_struct, _umat(U), n_iw)
+    sol.set_G0_iw(G0)
+    sol.solve(None, "", _params(n_bath=1, weight_threshold=1e-14))
+    h0 = np.load("h0.in.npy")
+    g0 = np.array([np.diag(np.linalg.inv(z * np.eye(4) - h0))[:2] for z in Z])
+    g = np.diagonal(_dense_gf_matrix(h0, U, Z), axis1=1, axis2=2)
+    ref = 1 / g0 - 1 / g
+    assert abs(ref[:, 0] - ref[:, 1]).max() > 0.1
+    for i, block in enumerate(['up', 'down']):
+        np.testing.assert_allclose(sol.get_Sigma_w()[block].data[:, 0, 0], ref[:, i], atol=1e-8)
+
+
+@pytest.mark.parametrize("ncv_omega, converged", [(5, False), (500, True)])
+def test_warning_for_lanczos_steps(tmp_path, monkeypatch, capsys, ncv_omega, converged):
+    monkeypatch.chdir(tmp_path)
+    np.random.seed(0)
+    sol = _make_solver(U=2.0, eps=-0.8, hyb=[0.6, 0.4, 0.5], eps_bath=[-0.7, 0.9, 0.1])
+    sol.solve(None, "", _params(n_bath=3, dim_full_diag=1, n_eigen=20, check_n_eigen=False, ncv_omega=ncv_omega))
+    assert ("WARNING: The real-frequency Green's function is not converged. Increase ncv_omega{int}" in capsys.readouterr().out) != converged
+
+
 def test_analytic_continuation(tmp_path, monkeypatch):
     # The self-energy of the atom has a single pole, which the Pade approximation reproduces.
     # With noise in Sigma(iw), it deviates from Sigma_w.
