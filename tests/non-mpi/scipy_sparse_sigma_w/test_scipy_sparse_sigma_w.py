@@ -22,7 +22,7 @@ def _umat(U):
     return u_mat
 
 
-def _make_solver(U, eps, hyb, eps_bath, n_iw=200):
+def _make_solver(U, eps, hyb, eps_bath, n_iw=1000):
     """Single-orbital Anderson model"""
     gf_struct = {'up': [0], 'down': [0]}
     sol = ScipySolver(BETA, gf_struct, _umat(U), n_iw)
@@ -124,7 +124,7 @@ def test_default(tmp_path, monkeypatch):
 def test_solve_impurity_model(tmp_path, monkeypatch):
     # through the DMFT driver, which passes the mesh to the solver
     monkeypatch.chdir(tmp_path)
-    n_iw = 200
+    n_iw = 1000   # the error of the local level, obtained by fitting the tail of G0, decreases with n_iw
     gf_struct = {'up': [0], 'down': [0]}
     iw = 1j * (2 * np.arange(-n_iw, n_iw) + 1) * np.pi / BETA
     Sigma_iw = make_block_gf(GfImFreq, gf_struct, BETA, n_iw)
@@ -134,5 +134,4 @@ def test_solve_impurity_model(tmp_path, monkeypatch):
         Gloc_iw[block].data[:, 0, 0] = 1 / (iw - 1 / iw)
     r = solve_impurity_model('scipy/sparse', dict(n_bath=0, eta=ETA), "", 'None', _umat(2.0), gf_struct, BETA, n_iw,
                              Sigma_iw, Gloc_iw, MESH, 0, 'work')
-    # not exact because the local level is obtained by fitting the tail of G0
     np.testing.assert_allclose(r['Sigma_w']['up'].data[:, 0, 0], 1 + 1 / Z, atol=1e-4)
