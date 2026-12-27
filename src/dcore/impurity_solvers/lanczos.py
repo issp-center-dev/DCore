@@ -86,7 +86,7 @@ class LanczosEigenSolver:
             assert v0.shape == (self.n,)
             v = v0
 
-        v /= np.linalg.norm(v)
+        v = v / np.linalg.norm(v)
 
         beta = 0
         alphas = np.zeros(dim)  # Diagonal elements of the tridiagonal matrix
@@ -170,7 +170,7 @@ class LanczosEigenSolver:
         ncv = min(ncv, self.n)
 
         v_norm = np.linalg.norm(v)
-        v /= v_norm
+        v = v / v_norm
 
         alphas, betas = self._tridiagonalize(ncv, v0=v)
         assert alphas.size == ncv

@@ -241,3 +241,39 @@ def test_atomic_green_function(tmp_path, monkeypatch, device):
     np.testing.assert_allclose(gf[0, 1], 0, atol=1e-12)
     np.testing.assert_allclose(gf[1, 0], 0, atol=1e-12)
     assert requested == [device]
+
+
+def _hermitian_case(seed, nf, dim=12):
+    # Random excited sector: a Hermitian H and its eigenpairs for the Lehmann formula
+    iws, Cdag, eigvec, _, _ = _rand_case(seed, nf=nf, dim=dim)
+    rng = np.random.default_rng(100 + seed)
+    A = rng.standard_normal((dim, dim)) + 1j*rng.standard_normal((dim, dim))
+    H = sp.csr_matrix(A + A.conj().T)
+    evx, vvx = np.linalg.eigh(H.toarray())
+    return iws, Cdag, eigvec, H, evx, vvx
+
+
+@pytest.mark.parametrize("pm", [+1, -1])
+@pytest.mark.parametrize("nf", [2, 4, 6])  # 1, 2 and 3 orbitals
+def test_iterative_matches_lehmann(nf, pm):
+    iws, Cdag, eigvec, H, evx, vvx = _hermitian_case(seed=nf, nf=nf)
+    ref = calc_gf_Lehmann(iws, Cdag, True, eigvec, 0.3, evx, vvx, pm)
+    got = _solver.calc_gf_iterative(iws, Cdag, True, eigvec, 0.3, H, pm, 'spsolve')
+    np.testing.assert_allclose(got, ref, atol=1e-10)
+
+
+@pytest.mark.parametrize("pm", [+1, -1])
+@pytest.mark.parametrize("nf", [2, 4, 6])  # 1, 2 and 3 orbitals
+def test_lanczos_matches_lehmann(nf, pm):
+    iws, Cdag, eigvec, H, evx, vvx = _hermitian_case(seed=nf, nf=nf)
+    ref = calc_gf_Lehmann(iws, Cdag, True, eigvec, 0.3, evx, vvx, pm)
+    got = _solver.calc_gf_lanczos(iws, Cdag, True, eigvec, 0.3, H, pm, ncv=H.shape[0])
+    np.testing.assert_allclose(got, ref, atol=1e-10)
+
+
+def test_lanczos_gf_keeps_input_vector():
+    _, _, v, H, _, _ = _hermitian_case(seed=1, nf=4)
+    v = 3.0 * v
+    v_org = v.copy()
+    _lanczos.LanczosEigenSolver(H).calc_gf(np.array([1j]), v, ncv=4)
+    np.testing.assert_array_equal(v, v_org)
