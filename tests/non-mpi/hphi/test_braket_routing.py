@@ -98,7 +98,7 @@ def test_ne_sector_jobs_use_both_spins_and_include_cross_spin():
     """The Ne-only (spin-orbit) route batches BOTH spins per launch, so cross-spin operator
     pairs are present (unlike the same-spin (Ne, 2Sz) route)."""
     n_site = 2
-    jobs = _braket_ne_sector_jobs(n_site, ne=2)  # interior Ne: both ex_state valid
+    jobs = _braket_ne_sector_jobs(n_site, 2, n_site)  # interior Ne: both ex_state valid
     assert len(jobs) == 2
     for ex_state, ket_ops, bra_ops in jobs:
         assert ket_ops == bra_ops
@@ -111,21 +111,35 @@ def test_ne_sector_jobs_drop_empty_and_full():
     n_site = 2
     n_so = 2 * n_site
     # vacuum (Ne=0): only creation (ex_state 1)
-    assert [e for e, _, _ in _braket_ne_sector_jobs(n_site, 0)] == [1]
+    assert [e for e, _, _ in _braket_ne_sector_jobs(n_site, 0, n_site)] == [1]
     # full (Ne = 2*n_site): only annihilation (ex_state 0)
-    assert [e for e, _, _ in _braket_ne_sector_jobs(n_site, n_so)] == [0]
+    assert [e for e, _, _ in _braket_ne_sector_jobs(n_site, n_so, n_site)] == [0]
     # interior: both
-    assert sorted(e for e, _, _ in _braket_ne_sector_jobs(n_site, 2)) == [0, 1]
+    assert sorted(e for e, _, _ in _braket_ne_sector_jobs(n_site, 2, n_site)) == [0, 1]
+
+
+def test_ne_sector_jobs_with_bath():
+    """The operators act on the impurity sites only, while Ne counts the electrons on all the sites
+    including the bath. The limits of Ne are therefore set by the total number of sites."""
+    n_orb, n_site = 1, 3
+    for ne in range(1, 2 * n_site):
+        jobs = _braket_ne_sector_jobs(n_orb, ne, n_site)
+        assert [e for e, _, _ in jobs] == [0, 1]
+        for _, ket_ops, bra_ops in jobs:
+            assert ket_ops == bra_ops == [(0, 0), (0, 1)]
+    assert [e for e, _, _ in _braket_ne_sector_jobs(n_orb, 2 * n_site, n_site)] == [0]
+    with pytest.raises(ValueError, match=r"ne must be in"):
+        _braket_ne_sector_jobs(n_orb, 2 * n_site + 1, n_site)
 
 
 def test_ne_sector_jobs_reject_out_of_range_ne():
     with pytest.raises(ValueError, match=r"ne must be in"):
-        _braket_ne_sector_jobs(2, ne=-1)
+        _braket_ne_sector_jobs(2, -1, 2)
     with pytest.raises(ValueError, match=r"ne must be in"):
-        _braket_ne_sector_jobs(2, ne=5)  # 2*n_site = 4
+        _braket_ne_sector_jobs(2, 5, 2)  # 2*n_site = 4
     # n_site = 0: only the empty (Ne=0) sector; creation valid (Ne <= 2*n_site-1 = -1 is False),
     # annihilation invalid -> no jobs.
-    assert _braket_ne_sector_jobs(0, ne=0) == []
+    assert _braket_ne_sector_jobs(0, 0, 0) == []
 
 
 def test_braket_store_op_convention():
@@ -182,7 +196,7 @@ def test_braket_one_body_green_rejects_ne_only_with_occupancy():
     # ne_only and sector_occupancy are mutually exclusive; the guard runs before any HPhi launch.
     with pytest.raises(ValueError, match="mutually exclusive"):
         _braket_one_body_green(_p_common(2), max_workers=1,
-                               sector_occupancy=(1, 1, 2), ne_only=2)
+                               sector_occupancy=(1, 1, 2), ne_only=(2, 2))
 
 
 def _p_common(n_site):

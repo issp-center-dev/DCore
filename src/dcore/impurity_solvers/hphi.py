@@ -441,7 +441,11 @@ class HPhiSolver(SolverBase):
         # H0 is extracted from the tail of the Green's function.
         self._Delta_iw = delta(self._G0_iw)
 
-        bath_levels, bath_hyb = extract_bath_params(self._Delta_iw, self.beta, self.block_names, n_bath, **fit_params)
+        n_bath_so = n_bath
+        if self.use_spin_orbit:
+            n_bath_so *= 2  # for up and down spins
+
+        bath_levels, bath_hyb = extract_bath_params(self._Delta_iw, self.beta, self.block_names, n_bath_so, **fit_params)
         assert bath_levels.shape == (2*n_bath,)
         assert bath_hyb.shape == (self.n_flavors, 2*n_bath)
 
@@ -741,7 +745,8 @@ class HPhiSolver(SolverBase):
                 Z_sec = float(numpy.sum(numpy.exp(-self.beta * (energies - E_min_sec))))
                 p_common = (self.n_orb, T_list, exct_sec, eta, exec_path, "zvo", "./output",
                             exct_sec, gf_mpi_prefix)
-                G_sec = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, ne_only=Ne, env=env_gf)
+                G_sec = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, ne_only=(Ne, n_site),
+                                                         env=env_gf)
                 contributions.append((G_sec, E_min_sec, Z_sec))
                 print("  Ne sector Ne={:2d} dim={:5d} exct={:3d} E_min={:.6g} Z={:.3g}".format(
                     Ne, dim, exct_sec, E_min_sec, Z_sec), flush=True)
@@ -813,6 +818,12 @@ class HPhiSolver(SolverBase):
             h0_full[t.s1, t.i1, t.s2, t.i2] = -t.t
         h0_full = h0_full.reshape((2*n_site, 2*n_site))
 
+        if self.use_spin_orbit:
+            # Rearrange indices (imp_up, bath_up, imp_dn, bath_dn) --> (imp_up, imp_dn, bath_up, bath_dn)
+            index = numpy.arange(2*n_site).reshape((2, n_site))
+            index_order = numpy.concatenate([index[:, :self.n_orb].ravel(), index[:, self.n_orb:].ravel()])
+            h0_full = h0_full[index_order, :][:, index_order]
+
         # TODO: move into a function -- begin
         # Cut H0 into block structure
         n_block = len(self.gf_struct)
@@ -820,8 +831,7 @@ class HPhiSolver(SolverBase):
         h0_block = [h0_full[s*n_inner:(s+1)*n_inner, s*n_inner:(s+1)*n_inner] for s in range(n_block)]
 
         # Construct G0 including bath sites
-        bath_names = ["bath" + str(i_bath) for i_bath in range(n_bath)]
-        bath_names = ["bath" + str(i_bath) for i_bath in range(n_bath)]
+        bath_names = ["bath" + str(i_bath) for i_bath in range(n_bath_so)]
         gf_struct_full = {block: list(inner_names) + bath_names for block, inner_names in self.gf_struct.items()}
         g0_full = make_block_gf(GfImFreq, gf_struct_full, self.beta, self.n_iw)
         g0_full << iOmega_n

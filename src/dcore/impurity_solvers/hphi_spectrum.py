@@ -61,8 +61,8 @@ def calc_one_body_green_core_parallel(p_common, max_workers=None, sector_occupan
         which also avoids HPhi excitations into non-existent sectors. Their contribution is
         filled with zeros. None (default) is the grand-canonical path: every operator runs.
 
-    ne_only: optional total electron number Ne of a 2Sz-free (HubbardNConserved) sector, for the
-        spin-orbit bra/ket route (DCORE_HPHI_BRAKET=1 with spin-orbit). Both spins share the
+    ne_only: optional (Ne, number of sites including the bath) of a 2Sz-free (HubbardNConserved)
+        sector, for the spin-orbit bra/ket route (DCORE_HPHI_BRAKET=1 with spin-orbit). Both spins share the
         Ne+-1 excited space, so cross-spin G elements are computed too. Mutually exclusive with
         sector_occupancy; only meaningful on the braket path.
 
@@ -288,12 +288,13 @@ def _braket_sector_jobs(n_site, sector_occupancy):
     return jobs
 
 
-def _braket_ne_sector_jobs(n_site, ne):
+def _braket_ne_sector_jobs(n_orb, ne, n_site):
     """Bra/ket launches for ONE Ne-only sector (2Sz-free, HubbardNConserved) -- the spin-orbit
     capable route. With only Ne fixed, both spins share the Ne+-1 excited space, so each launch's
-    kets = bras = ALL 2*n_site spin-orbitals (both spins); one ket solve then yields the same-spin
-    AND cross-spin G_{i sigma_i, j sigma_j} elements. One launch per ex_state: annihilation (0)
+    kets = bras = ALL 2*n_orb impurity spin-orbitals (both spins); one ket solve then yields the
+    same-spin AND cross-spin G_{i sigma_i, j sigma_j} elements. One launch per ex_state: annihilation (0)
     needs an electron to remove (Ne >= 1); creation (1) needs a free slot (Ne <= 2*n_site - 1).
+    n_site is the number of all the sites including the bath, over which the Ne electrons spread.
     """
     n_sigma = 2
     n_so = n_sigma * n_site
@@ -304,7 +305,7 @@ def _braket_ne_sector_jobs(n_site, ne):
         valid = (ne >= 1) if ex_state == 0 else (ne <= n_so - 1)
         if not valid:
             continue
-        ops = [(site, sigma) for site in range(n_site) for sigma in range(n_sigma)]
+        ops = [(site, sigma) for site in range(n_orb) for sigma in range(n_sigma)]
         jobs.append((ex_state, ops, ops))
     return jobs
 
@@ -355,9 +356,10 @@ def _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=None
     - (Ne, 2Sz) [default, ``ne_only=None``]: each launch handles one (ex_state, spin) sector,
       kets = bras = the same-spin sites, so the same-spin G block comes from n_site solves.
       Cross-spin elements vanish by spin conservation and are not computed.
-    - Ne-only [``ne_only`` = the sector's Ne; for the spin-orbit / HubbardNConserved route]:
-      both spins share the Ne+-1 excited space, so each launch's kets = bras = ALL 2*n_site
-      spin-orbitals and one ket solve yields the same-spin AND cross-spin G elements.
+    - Ne-only [``ne_only`` = (Ne, number of sites including the bath); for the spin-orbit /
+      HubbardNConserved route]: both spins share the Ne+-1 excited space, so each launch's
+      kets = bras = ALL 2*n_site impurity spin-orbitals (n_site excludes the bath here) and
+      one ket solve yields the same-spin AND cross-spin G elements.
     """
     n_site, T_list, exct, eta, path_to_HPhi, header, output_dir, exct_cut, *rest = p_common
 
@@ -367,7 +369,7 @@ def _braket_one_body_green(p_common, max_workers, sector_occupancy, ne_only=None
         if sector_occupancy is not None:
             raise ValueError("ne_only and sector_occupancy are mutually exclusive "
                              "(Ne-only vs (Ne, 2Sz) sectoring); got both.")
-        spec = _braket_ne_sector_jobs(n_site, ne_only)
+        spec = _braket_ne_sector_jobs(n_site, *ne_only)
     else:
         spec = _braket_sector_jobs(n_site, sector_occupancy)
     if not spec:

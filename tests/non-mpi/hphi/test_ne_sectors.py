@@ -76,10 +76,10 @@ def test_interior_sectors_still_reach_the_boundary_excited_spaces(n_site):
     the boundary states are not simply absent from the spectrum."""
     n_so = 2 * n_site
     # Ne=1: annihilation (ex_state 0) reaches the Ne=0 boundary excited space
-    ex_lo = [ex for (ex, _ket, _bra) in _braket_ne_sector_jobs(n_site, 1)]
+    ex_lo = [ex for (ex, _ket, _bra) in _braket_ne_sector_jobs(n_site, 1, n_site)]
     assert 0 in ex_lo
     # Ne=2*n_site-1: creation (ex_state 1) reaches the Ne=2*n_site boundary excited space
-    ex_hi = [ex for (ex, _ket, _bra) in _braket_ne_sector_jobs(n_site, n_so - 1)]
+    ex_hi = [ex for (ex, _ket, _bra) in _braket_ne_sector_jobs(n_site, n_so - 1, n_site)]
     assert 1 in ex_hi
 
 

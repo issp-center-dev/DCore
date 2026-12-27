@@ -258,12 +258,13 @@ class PomerolSolver(SolverBase):
         #   solver (see extract_H0 for details).
 
         # Rearrange indices (imp_up, imp_dn, bath_up, bath_dn) --> (imp_up, bath_up, imp_dn bath_dn)
+        # With spin-orbit, the single block 'ud' keeps the order (imp_up, imp_dn, bath)
         index_order =  list(range(self.n_orb))                                      # imp_up
         index_order += list(range(2*self.n_orb, 2*self.n_orb + n_bath))             # bath_up
         index_order += list(range(self.n_orb, 2*self.n_orb))                        # imp_dn
         index_order += list(range(2*self.n_orb + n_bath, 2*self.n_orb + 2*n_bath))  # bath_dn
         index_order = numpy.array(index_order)
-        h0_updn = h0_full[index_order, :][:, index_order]
+        h0_updn = h0_full if self.use_spin_orbit else h0_full[index_order, :][:, index_order]
 
         # Cut H0 into block structure
         n_block = len(self.gf_struct)
@@ -271,7 +272,7 @@ class PomerolSolver(SolverBase):
         h0_block = [h0_updn[s*n_inner:(s+1)*n_inner, s*n_inner:(s+1)*n_inner] for s in range(n_block)]
 
         # Construct G0 including bath sites
-        bath_names = [ "bath" + str(i_bath) for i_bath in range(n_bath)]
+        bath_names = [ "bath" + str(i_bath) for i_bath in range(n_bath_so)]
         gf_struct_full = { block: list(inner_names) + bath_names for block, inner_names in list(self.gf_struct.items())}
         g0_full = make_block_gf(GfImFreq, gf_struct_full, self.beta, self.n_iw)
         g0_full << iOmega_n
