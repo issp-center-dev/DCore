@@ -196,8 +196,7 @@ def test_solveProblem():
 
     U, S, Vt, delta_energy, energies_extract = _get_svd_for_continuation(tau_grid, nsv, beta, emin, emax, num_energies)
 
-    rho_prime, gf_tau_fit, chi2 = _solveProblem(delta_energy, U, S, Vt, gf_tau, b_test, lambd, verbose=False)
-    rho = np.dot(Vt.T, rho_prime)
+    rho, gf_tau_fit, chi2 = _solveProblem(delta_energy, U, S, Vt, gf_tau, b_test, lambd, verbose=False)
 
     d_bhatt = _trapezoid(y=np.sqrt(np.multiply(rho, dos)), x=energies_extract)
     assert np.allclose(d_bhatt, 1.0, atol=1e-2)
@@ -300,3 +299,123 @@ def test_get_multiple_continuations():
     assert np.allclose(rho_values, const_imag_tail * np.ones(len(rho_values)), atol=1e-7)
     assert len(lambdas) == len(continued_densities)
     assert np.all([num_energies == len(cd) for cd in continued_densities])
+
+def _levels_on_grid(energies, positions, weights):
+    """Spectral function made of sharp levels, each on one point of the grid"""
+    rho = np.zeros(len(energies))
+    for position, weight in zip(positions, weights):
+        rho[np.argmin(np.abs(energies - position))] += weight / (energies[1] - energies[0])
+    return rho
+
+def _continue_sharp_levels(nsv, lambd=1e-9):
+    from dcore.anacont.spm import get_single_continuation, _get_kernel_matrix
+    beta = 40
+    emin, emax, num_energies = -4, 4, 401
+    energies = np.linspace(emin, emax, num=num_energies)
+    rho_exact = _levels_on_grid(energies, [-0.5, 1.0], [0.4, 0.6])
+    tau_grid = np.linspace(0, beta, num=201)
+    gf_tau = _get_kernel_matrix(energies, tau_grid, beta, energies[1] - energies[0]) @ rho_exact
+    rho, gf_tau_fit, _, rho_integrated, _ = get_single_continuation(tau_grid, gf_tau, nsv, beta, emin, emax, num_energies, 1.0, lambd, verbose=False, positivity="grid")
+    return energies, rho, gf_tau, gf_tau_fit, rho_integrated
+
+def test_sharp_levels_are_recovered_with_positivity_on_grid():
+    # The kernel is known exactly and there is no noise, so that the levels have to come out where they are.
+    energies, rho, gf_tau, gf_tau_fit, rho_integrated = _continue_sharp_levels(nsv=30)
+    delta_energy = energies[1] - energies[0]
+    assert np.all(rho >= -1e-6)
+    assert np.allclose(rho_integrated, 1.0, atol=1e-6)
+    assert np.allclose(gf_tau_fit, gf_tau, atol=2e-4)
+    for position, weight in [(-0.5, 0.4), (1.0, 0.6)]:
+        near = np.abs(energies - position) < 0.25
+        assert np.allclose(np.sum(rho[near]) * delta_energy, weight, atol=0.01)
+        assert np.allclose(np.sum((rho * energies)[near]) / np.sum(rho[near]), position, atol=0.01)
+
+def test_number_of_singular_values_is_irrelevant_with_positivity_on_grid():
+    # Weight below each energy, which is not sensitive to the width of the peaks
+    cumulative = []
+    for nsv in (25, 40):
+        energies, rho, _, _, _ = _continue_sharp_levels(nsv)
+        cumulative.append(np.array([np.sum(rho[energies < e]) for e in (-0.75, -0.25, 0.25, 0.75, 1.25)]) * (energies[1] - energies[0]))
+    assert np.allclose(cumulative[0], cumulative[1], atol=0.01)
+
+def test_find_tail_coefficients():
+    from dcore.anacont.spm import _find_tail_coefficients
+    coefficients = [1.123, 2.234, -0.7, 3.1]
+    wn = _get_matsubara_frequencies_fermionic(1000, 40)
+    gf_wn = sum(c / (1j * wn) ** k for k, c in enumerate(coefficients))
+    assert np.allclose(_find_tail_coefficients(wn, gf_wn, 100, 3), coefficients, atol=1e-7)
+    order2 = _find_tail_coefficients(wn, gf_wn, 100, 2)
+    assert np.allclose(order2[[0, 2]], [1.123, -0.7], atol=1e-7)
+    assert order2[3] == 0
+
+def test_calc_gf_tau_higher_order_tail():
+    from dcore.anacont.spm import calc_gf_tau_from_gf_matsubara, _get_kernel_matrix
+    beta = 40
+    energies = np.linspace(-5, 5, num=1000)
+    dos = _get_dos_semicircular(energies - 0.7, 4)  # asymmetric, so that the 1/w^2 term is finite
+    dos /= _trapezoid(dos, energies)
+    wn, gf_wn = _calc_gf_matsubara(energies, dos, beta, 1000)
+    ntau = 101
+    tau_grid = np.linspace(0, beta, num=ntau)
+    exact = _get_kernel_matrix(energies, tau_grid, beta, energies[1] - energies[0]) @ dos
+
+    error = {}
+    for order in (1, 2, 3):
+        _, gf_tau, _, const_imag_tail = calc_gf_tau_from_gf_matsubara(wn, gf_wn + 1.123, ntau, 100, beta, False, tail_order=order)
+        error[order] = np.max(np.abs(gf_tau - exact))
+    assert error[2] < 0.1 * error[1]
+    assert error[3] < 0.2 * error[2]
+    assert error[3] < 1e-5
+    assert np.allclose(const_imag_tail, 1.0, atol=1e-5)
+
+def test_anacont_uses_tail_order():
+    from dcore._dispatcher import MeshReFreq
+    from dcore.anacont.spm import anacont
+    beta = 40
+    level = 0.5
+    wn = _get_matsubara_frequencies_fermionic(200, beta)
+    wn = np.concatenate([-wn[::-1], wn])
+    sigma = (1.5 + 1.0 / (1j * wn - level)).reshape(-1, 1, 1)
+    params = {"n_matsubara": 100000, "n_tau": 201, "n_tail": 50, "n_sv": 30, "lambda": 1e-9, "solver": "", "verbose_opt": False, "show_fit": False, "positivity": "grid"}
+    integrated = {}
+    for order in (1, 3):
+        mesh_w = MeshReFreq(-4, 4, 401)
+        data = anacont({"data0": sigma}, beta, mesh_w, {**params, "tail_order": order}, {})["data0"]
+        integrated[order] = np.sum(-data[:, 0, 0].imag / np.pi) * 0.02
+    assert abs(integrated[3] - 1) < 0.1 * abs(integrated[1] - 1)
+
+def test_unknown_tail_order_is_rejected():
+    from dcore.anacont.spm import calc_gf_tau_from_gf_matsubara
+    import pytest
+    wn = _get_matsubara_frequencies_fermionic(100, 40)
+    for order in (0, 4):
+        with pytest.raises(ValueError):
+            calc_gf_tau_from_gf_matsubara(wn, 1 / (1j * wn), 11, 10, 40, False, tail_order=order)
+
+def test_unknown_positivity_is_rejected():
+    from dcore.anacont.spm import _solveProblem
+    import pytest
+    U, S, Vt = np.eye(3)[:, :2], np.ones(2), np.eye(4)[:2]
+    with pytest.raises(ValueError):
+        _solveProblem(0.1, U, S, Vt, np.ones(3), 1.0, 1e-5, verbose=False, positivity="other")
+
+def test_default_options_keep_previous_behavior():
+    from dcore.program_options import create_parser
+    parser = create_parser(["post.anacont.spm"])
+    params = parser.as_dict()["post.anacont.spm"]
+    assert params["positivity"] == "basis"
+    assert params["tail_order"] == 1
+
+def test_default_solver_is_accurate_with_positivity_on_grid():
+    # The solution must be determined by lambda, not by the tolerance of a first-order solver.
+    from dcore.anacont.spm import _solveProblem, _get_svd_for_continuation, _get_kernel_matrix
+    beta, nsv = 40, 30
+    tau_grid = np.linspace(0, beta, num=201)
+    U, S, Vt, delta_energy, energies = _get_svd_for_continuation(tau_grid, nsv, beta, -4, 4, 401)
+    gf_tau = _get_kernel_matrix(energies, tau_grid, beta, delta_energy) @ _levels_on_grid(energies, [-0.5, 1.0], [0.4, 0.6])
+    gf_tau += 1e-4 * np.random.default_rng(0).normal(size=gf_tau.size)
+    cumulative = []
+    for solver in ("", "CLARABEL"):
+        rho, _, _ = _solveProblem(delta_energy, U, S, Vt, gf_tau, 1.0, 1e-8, verbose=False, solver=solver, positivity="grid")
+        cumulative.append(np.cumsum(rho) * delta_energy)
+    assert np.allclose(cumulative[0], cumulative[1], atol=1e-3)
