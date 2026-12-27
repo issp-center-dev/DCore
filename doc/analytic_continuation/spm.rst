@@ -8,6 +8,7 @@ The sparse-modeling (SpM) method is a method for the analytic continuation of th
   \Sigma(\tau) = \int_{-\infty}^{\infty} d\omega \frac{e^{-\tau \omega}}{1+e^{-\beta\omega}} \rho(\omega)
   
 where :math:`\Sigma(\tau)` is the self-energy in imaginary time and :math:`\rho(\omega) = -\mathrm{Im}\Sigma(\omega)/\pi` is the spectral function in real frequency.
+For the off-diagonal elements, see `Off-diagonal elements`_.
 The real part of the self-energy is obtained by the Kramers-Kronig transformation from the imaginary part.
 
 In `the SpM method <https://journals.aps.org/pre/abstract/10.1103/PhysRevE.95.061302>`_, the kernel matrix of the integral equation, :math:`e^{-\tau\omega}/(1+e^{-\beta\omega})` is decomposed by the singular value decomposition (SVD),
@@ -50,6 +51,17 @@ In this block, the format of ``name{type} = value`` should be used, for example,
 Available types are ``int``, ``float``, and ``str``.
 Available parameters depend on the solver used.
 For details of solvers, see `the CVXPY documentation <https://www.cvxpy.org/tutorial/solvers/index.html>`_.
+
+Off-diagonal elements
+---------------------
+
+For multi-orbital systems, the spectral function is the matrix :math:`\rho(\omega) = \mathrm{i}[\Sigma(\omega)-\Sigma^{\dagger}(\omega)]/(2\pi)`.
+Its diagonal elements are non-negative in any basis, while the off-diagonal elements :math:`\rho_{ab}(\omega)` can have either sign or be complex.
+The off-diagonal elements are therefore obtained from the difference between the diagonal elements in the bases :math:`(|a\rangle \pm |b\rangle)/\sqrt{2}` and between those in :math:`(|a\rangle \pm \mathrm{i}|b\rangle)/\sqrt{2}`, each of which is continued separately with the non-negativity.
+
+- Each pair of orbitals needs two continuations for the symmetric part :math:`(\Sigma_{ab}+\Sigma_{ba})/2` and two for the antisymmetric part :math:`(\Sigma_{ab}-\Sigma_{ba})/2`. A part is skipped only if it is exactly zero. Elements that vanish by symmetry but contain statistical noise are not skipped. Use ``symmetry_generators`` in the ``[control]`` block of ``dcore`` to remove them.
+
+- The matrix :math:`\rho(\omega)` is not guaranteed to be positive semidefinite at each energy. With ``positivity = grid`` in particular, the positions of the same peak in the separate continuations can differ by one energy point. The weight of a peak in :math:`\rho_{ab}(\omega)` is then obtained only after integration over the width of the peak. If this causes spurious structures in the results of ``dcore_spectrum``, try ``broadening`` in the ``[post.spectrum]`` block or ``positivity = basis``.
 
 Example
 --------
