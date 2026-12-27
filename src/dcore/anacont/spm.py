@@ -19,7 +19,7 @@
 import builtins
 import sys
 import re
-from itertools import product
+from itertools import combinations
 
 import numpy as np
 
@@ -418,14 +418,14 @@ def anacont(sigma_iw_npz, beta, mesh_w, params_spm, params_spm_solver):
         n_tau = sigma_iw_npz["data0"].shape[0] // 2
     print(f"n_tau = {n_tau}")
     n_tail = params_spm["n_tail"]
-    tail_order = params_spm["tail_order"]
+    tail_order = params_spm.get("tail_order", 1)
     show_fit = params_spm["show_fit"]
 
     n_sv = params_spm["n_sv"]
     L1_coeff = params_spm["lambda"]
     solver = params_spm["solver"]
     verbose_opt = params_spm["verbose_opt"]
-    positivity = params_spm["positivity"]
+    positivity = params_spm.get("positivity", "basis")
 
     data_w = {}
     num_data = np.sum([key.startswith("data") for key in sigma_iw_npz.keys()])
@@ -441,18 +441,17 @@ def anacont(sigma_iw_npz, beta, mesh_w, params_spm, params_spm_solver):
         ws = list(mesh_w.values())
         matsubara_frequencies = np.imag(iws[n_matsubara_retain:])
         sigma_w_data = np.zeros((len(ws), n_orbitals, n_orbitals), dtype=np.complex128)
-        for i_orb, j_orb in product(range(n_orbitals), repeat=2):
+
+        def _continue(gf_wn, i_orb, j_orb, basis=""):
+            # gf_wn(-iw) = gf_wn(iw)^*, namely, the spectral function is real
             print(
-                f"Performing analytic continuation for data index {idata} and orbital indices {i_orb}, {j_orb}..."
+                f"Performing analytic continuation for data index {idata} and orbital indices {i_orb}, {j_orb}{basis}..."
             )
-            gf_imag_matsubara = gf_iw.data[
-                n_matsubara : n_matsubara + n_matsubara_retain, i_orb, j_orb
-            ]
 
             tau_grid, gf_tau, const_real_tail, const_imag_tail = (
                 calc_gf_tau_from_gf_matsubara(
                     matsubara_frequencies,
-                    gf_imag_matsubara,
+                    gf_wn,
                     n_tau,
                     n_tail,
                     beta,
@@ -460,6 +459,10 @@ def anacont(sigma_iw_npz, beta, mesh_w, params_spm, params_spm_solver):
                     tail_order=tail_order,
                 )
             )
+            if basis and const_imag_tail <= 0:
+                # One of the bases may have no spectral weight. Noise can then make the weight negative.
+                print(f"The spectral weight {const_imag_tail:.3e} in this basis is not positive. The spectral function in this basis is set to zero.")
+                return np.full(len(ws), const_real_tail, dtype=np.complex128)
 
             try:
                 density, gf_tau_fit, energies_extract, sum_rule_const, chi2 = (
@@ -480,7 +483,7 @@ def anacont(sigma_iw_npz, beta, mesh_w, params_spm, params_spm_solver):
                     )
                 )
             except CPSolverError as e:
-                print(f'ERROR: Optimization problem in spm anacont of sigma_iw["data{idata}"][{i_orb}, {j_orb}] is {e.status} and cannot be solved.')
+                print(f'ERROR: Optimization problem in spm anacont of sigma_iw["data{idata}"][{i_orb}, {j_orb}]{basis} is {e.status} and cannot be solved.')
                 sys.exit(1)
 
             energies, gf_real, gf_imag = get_kramers_kronig_realpart(
@@ -488,7 +491,6 @@ def anacont(sigma_iw_npz, beta, mesh_w, params_spm, params_spm_solver):
             )
             gf_real += const_real_tail
 
-            sigma_w_data[:, i_orb, j_orb] = gf_real + 1j * gf_imag
             if params_spm.get("show_result", False):
                 import matplotlib.pyplot as plt
 
@@ -501,6 +503,30 @@ def anacont(sigma_iw_npz, beta, mesh_w, params_spm, params_spm_solver):
                 plt.tight_layout()
                 plt.show()
                 plt.close()
+            return gf_real + 1j * gf_imag
+
+        gf_wn = gf_iw.data[n_matsubara : n_matsubara + n_matsubara_retain]
+        for i_orb in range(n_orbitals):
+            sigma_w_data[:, i_orb, i_orb] = _continue(gf_wn[:, i_orb, i_orb], i_orb, i_orb)
+        # The off-diagonal elements A_ij of the spectral function have either sign or are complex. The non-negativity holds
+        # for the diagonal elements in the bases (|i> +- |j>)/sqrt(2) and (|i> +- i|j>)/sqrt(2), which are
+        # (A_ii + A_jj)/2 +- Re A_ij and (A_ii + A_jj)/2 -+ Im A_ij, respectively.
+        for i_orb, j_orb in combinations(range(n_orbitals), 2):
+            gf_ij, gf_ji = gf_wn[:, i_orb, j_orb], gf_wn[:, j_orb, i_orb]
+            average = (gf_wn[:, i_orb, i_orb] + gf_wn[:, j_orb, j_orb]) / 2
+            parts = []
+            for part, factor in (((gf_ij + gf_ji) / 2, ""), ((gf_ij - gf_ji) / 2j, "i")):
+                if np.any(part):
+                    # The second part is (A_ii + A_jj)/2 + Im A_ij in the basis |i> - i|j>
+                    plus, minus = [
+                        _continue(average + sign * part, i_orb, j_orb, f" (basis |{i_orb}> {pm} {factor}|{j_orb}>)")
+                        for sign, pm in ((1, "-" if factor else "+"), (-1, "+" if factor else "-"))
+                    ]
+                    parts.append((plus - minus) / 2)
+                else:
+                    parts.append(np.zeros(len(ws), dtype=np.complex128))
+            sigma_w_data[:, i_orb, j_orb] = parts[0] + 1j * parts[1]
+            sigma_w_data[:, j_orb, i_orb] = parts[0] - 1j * parts[1]
         sigma_w = GfReFreq(mesh=mesh_w, data=sigma_w_data)
         data_w[key] = sigma_w.data
     return data_w

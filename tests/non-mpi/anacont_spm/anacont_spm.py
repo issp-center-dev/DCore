@@ -407,6 +407,10 @@ def test_default_options_keep_previous_behavior():
     assert params["tail_order"] == 1
 
 def test_default_solver_is_accurate_with_positivity_on_grid():
+    import cvxpy
+    import pytest
+    if "CLARABEL" not in cvxpy.installed_solvers():
+        pytest.skip("CLARABEL is not installed")
     # The solution must be determined by lambda, not by the tolerance of a first-order solver.
     from dcore.anacont.spm import _solveProblem, _get_svd_for_continuation, _get_kernel_matrix
     beta, nsv = 40, 30
@@ -419,3 +423,82 @@ def test_default_solver_is_accurate_with_positivity_on_grid():
         rho, _, _ = _solveProblem(delta_energy, U, S, Vt, gf_tau, 1.0, 1e-8, verbose=False, solver=solver, positivity="grid")
         cumulative.append(np.cumsum(rho) * delta_energy)
     assert np.allclose(cumulative[0], cumulative[1], atol=1e-3)
+
+def _anacont_two_orbitals(vectors, positions, noise=0.0, constant=0.0, **params):
+    """Continuation of sum_l v_l v_l^+ / (i omega_n - e_l) + constant, and the weights below and above omega = 0"""
+    from dcore._dispatcher import MeshReFreq
+    from dcore.anacont.spm import anacont
+    beta, n = 20, 1000
+    wn = _get_matsubara_frequencies_fermionic(n, beta)
+    residues = [np.outer(v, np.conj(v)) for v in vectors]
+    sigma = sum(r[None] / (1j * wn - e)[:, None, None] for r, e in zip(residues, positions))
+    rng = np.random.default_rng(0)
+    sigma = sigma + constant + noise * (rng.normal(size=sigma.shape) + 1j * rng.normal(size=sigma.shape))
+    sigma = np.concatenate([sigma[::-1].conj().transpose(0, 2, 1), sigma])
+    params = {"n_matsubara": n, "n_tau": -1, "n_tail": 100, "n_sv": 30, "lambda": 1e-5, "solver": "", "verbose_opt": False, "show_fit": False, **params}
+    mesh_w = MeshReFreq(-4, 4, 401)
+    data = anacont({"data0": sigma}, beta, mesh_w, params, {})["data0"]
+    w = np.linspace(-4, 4, 401)
+    spectrum = 1j * (data - data.conj().transpose(0, 2, 1)) / (2 * np.pi)
+    weights = [_trapezoid(spectrum[mask], w[mask], axis=0) for mask in (w <= 0, w >= 0)]
+    return data, np.array(weights), np.array(residues)
+
+_OFFDIAGONAL_CASES = {
+    "negative_weight": [(1, -0.8), (0.5, 0.8)],
+    "zero_weight": [(0.7, -0.7), (0.7, 0.7)],
+    "both_signs": [(1, 0.9), (0.8, -0.5)],
+    "complex": [(1, 0.5j), (0.6, 0.6)],
+    "three_orbitals": [(1, 0.5j, -0.4), (0.6, 0.6, 0.5)],
+}
+
+def test_offdiagonal_elements():
+    # The spectral function is non-negative only as a matrix. The off-diagonal elements have either sign and may be complex.
+    for name, vectors in _OFFDIAGONAL_CASES.items():
+        for positivity in ("basis", "grid"):
+            _, weights, exact = _anacont_two_orbitals(vectors, (-1, 1), tail_order=3, positivity=positivity)
+            assert np.allclose(weights, exact, atol=0.05), (name, positivity, weights, exact)
+
+def test_offdiagonal_real_part_and_constant():
+    # Far from the levels, the continuation is close to the exact function including its Hermitian part
+    vectors, positions = [(1, 0.5j), (0.6, 0.6)], (-1, 1)
+    constant = np.array([[0.5, 0.3 - 0.4j], [0.3 + 0.4j, -0.2]])
+    w = np.linspace(-4, 4, 401)
+    far = np.abs(w) > 3
+    exact = constant + sum(np.outer(v, np.conj(v)) / (w[far] - e)[:, None, None] for v, e in zip(vectors, positions))
+    for positivity in ("basis", "grid"):
+        for tail_order in (1, 3):
+            data, _, _ = _anacont_two_orbitals(vectors, positions, constant=constant, tail_order=tail_order, positivity=positivity)
+            assert np.allclose(data[far], exact, atol=0.15), (positivity, tail_order)
+
+def test_offdiagonal_noise_does_not_stop_the_continuation():
+    # The spectral function vanishes for the off-diagonal element or for one of the bases
+    cases = [[(1, 0), (0, 1)], [(1, 1), (0.6, 0.6)], [(1, 1j), (0.6, 0.6j)]]
+    for vectors in cases:
+        for positivity in ("basis", "grid"):
+            for noise in (1e-8, 1e-4):
+                _, weights, exact = _anacont_two_orbitals(vectors, (-1, 1), noise=noise, tail_order=3, positivity=positivity)
+                assert np.allclose(weights, exact, atol=0.05), (vectors, positivity, noise)
+
+def test_anacont_with_parameters_of_previous_versions(monkeypatch):
+    # positivity and tail_order may be missing if anacont is called directly
+    from dcore.anacont import spm
+    used = {}
+    def record(name, key):
+        original = getattr(spm, name)
+        def wrapper(*args, **kwargs):
+            used[key] = kwargs[key]
+            return original(*args, **kwargs)
+        monkeypatch.setattr(spm, name, wrapper)
+    record("get_single_continuation", "positivity")
+    record("calc_gf_tau_from_gf_matsubara", "tail_order")
+    _, weights, exact = _anacont_two_orbitals([(1, 0), (0, 1)], (-1, 1))
+    assert used == {"positivity": "basis", "tail_order": 1}
+    assert np.allclose(weights, exact, atol=0.05)
+
+def test_anacont_uses_positivity():
+    # Only the constraint at each energy makes the levels sharp
+    height = {}
+    for positivity in ("basis", "grid"):
+        data, _, _ = _anacont_two_orbitals([(1, 0), (0, 1)], (-1, 1), tail_order=3, positivity=positivity, **{"lambda": 1e-9})
+        height[positivity] = np.max(-data[:, 0, 0].imag)
+    assert height["grid"] > 1.5 * height["basis"]
