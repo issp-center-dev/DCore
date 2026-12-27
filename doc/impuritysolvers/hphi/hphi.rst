@@ -203,20 +203,13 @@ the independent ``scipy/sparse`` ED solver; the regression test asserts
 agreement below :math:`5\times10^{-3}` on a spin-flip crystal-field model. For a
 spin-orbit impurity, set ``DCORE_HPHI_BRAKET=1``.
 
-.. warning::
-
-   The particle-number-only route cannot run the empty (:math:`N_e = 0`) and
-   full (:math:`N_e = 2\,n_\text{site}`, where
-   :math:`n_\text{site} = n_\text{orb} + n_\text{bath}`) boundary sectors as
-   thermally occupied initial sectors, so the thermal trace omits the
-   contributions whose initial state lies in those two sectors. (Retained
-   sectors still reach the boundary excited spaces via their :math:`N_e \pm 1`
-   transitions.) The result
-   is therefore exact only when the near-empty and near-full sectors are
-   thermally negligible at the target temperature; ``DCore`` prints a warning
-   when it skips a boundary sector. This is generally safe for a partially
-   filled correlated impurity but can bias very small or nearly-empty/-full
-   models.
+``HPhi`` cannot run the empty (:math:`N_e = 0`) and full
+(:math:`N_e = 2\,n_\text{site}`, where
+:math:`n_\text{site} = n_\text{orb} + n_\text{bath}`) sectors in this route.
+Each of them is a single state, and its Green's function is a one-body problem,
+so ``DCore`` computes these two contributions itself. The thermal average is
+therefore correct also for nearly empty and nearly full impurities, provided that
+``exct`` is large enough to cover the thermally occupied states of the other sectors.
 
 .. tip::
 

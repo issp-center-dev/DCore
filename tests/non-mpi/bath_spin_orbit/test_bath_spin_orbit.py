@@ -134,4 +134,6 @@ def test_hphi_sectors_include_bath(tmp_path, monkeypatch, n_orb, n_bath):
     monkeypatch.setattr(hphi_spectrum, "check_eta", lambda *args: None)
     monkeypatch.setattr(hphi_spectrum, "_braket_ne_sector_jobs", jobs)
     with pytest.raises(Stop):
-        sol.solve(None, "mpirun -np 1", {"exec_path": sys.executable, "n_bath": n_bath})
+        # threshold 0: the eigenenergies above are not real, so do not select the sectors by them
+        sol.solve(None, "mpirun -np 1", {"exec_path": sys.executable, "n_bath": n_bath,
+                                         "canonical_sector_weight_threshold": 0.0})
