@@ -51,6 +51,7 @@
 <li><p>Support thread parallelization by OpenMP (via NumPy and SciPy).</p></li>
 <li><p>Optional GPU acceleration of the full diagonalization by CuPy.</p></li>
 <li><p>Two-particle Green’s function <span class="math notranslate nohighlight">\(X_\mathrm{loc}\)</span> and local susceptibility <span class="math notranslate nohighlight">\(\chi_\mathrm{loc}\)</span> in the particle-hole channel for <code class="docutils literal notranslate"><span class="pre">dcore_bse</span></code> / ChiQ (see <a class="reference internal" href="#scipy-two-particle"><span class="std std-ref">Two-particle Green’s function</span></a>).</p></li>
+<li><p>Self-energy on the real-frequency axis without analytic continuation (see <a class="reference internal" href="#scipy-real-frequency"><span class="std std-ref">Real-frequency self-energy</span></a>).</p></li>
 </ul>
 </section>
 <section id="install">
@@ -78,6 +79,7 @@
 <span class="c1"># check_orthonormality{bool} = False</span>
 <span class="c1"># gpu{bool} = False</span>
 <span class="c1"># omp_num_threads{int} = 4</span>
+<span class="c1"># ncv_omega{int} = 500</span>
 </pre></div>
 </div>
 <p>The first two parameters are mandatory. The remaining parameters, which are commented out, are optional.</p>
@@ -161,6 +163,11 @@
 <td><p>5000</p></td>
 <td><p>Only for two-particle quantities. Maximum dimension of a particle-number sector that is fully diagonalized. The calculation stops if a required sector is larger.</p></td>
 </tr>
+<tr class="row-even"><td><p>ncv_omega</p></td>
+<td><p>int</p></td>
+<td><p>500</p></td>
+<td><p>Only for the <a class="reference internal" href="#scipy-real-frequency"><span class="std std-ref">real-frequency self-energy</span></a>. Number of Lanczos steps.</p></td>
+</tr>
 </tbody>
 </table>
 </section>
@@ -173,6 +180,11 @@
 <p>The definitions follow <code class="docutils literal notranslate"><span class="pre">note/bse.tex</span></code> and are the same as those of the <a class="reference internal" href="../pomerol/pomerol.html"><span class="doc">pomerol solver</span></a>. <span class="math notranslate nohighlight">\(X^\mathrm{loc}\)</span> includes the disconnected part, and <span class="math notranslate nohighlight">\(\chi^\mathrm{loc}\)</span> is the connected part.</p>
 <p>The quantities are evaluated from the Lehmann representation using all eigenstates in the particle-number sectors <span class="math notranslate nohighlight">\(N_\mathrm{th}-2, \ldots, N_\mathrm{th}+2\)</span>, where <span class="math notranslate nohighlight">\(N_\mathrm{th}\)</span> are the sectors containing thermally occupied states. These sectors are fully diagonalized (see <code class="docutils literal notranslate"><span class="pre">g2_max_block_dim</span></code>). Terms with vanishing energy denominators (degenerate eigenstates at a vanishing bosonic frequency) are included exactly. No additional input parameter is necessary; the number of frequencies is given in the <code class="docutils literal notranslate"><span class="pre">[bse]</span></code> block.</p>
 <p>Computational cost grows quickly with the number of bath sites. As a guide, one orbital with three bath sites (256 states) and <code class="docutils literal notranslate"><span class="pre">num_wf</span> <span class="pre">=</span> <span class="pre">20</span></code>, <code class="docutils literal notranslate"><span class="pre">num_wb</span> <span class="pre">=</span> <span class="pre">5</span></code> takes about half a minute for all spin components on a single node.</p>
+</section>
+<section id="real-frequency-self-energy">
+<span id="scipy-real-frequency"></span><h2>Real-frequency self-energy<a class="headerlink" href="#real-frequency-self-energy" title="Link to this heading">¶</a></h2>
+<p>The self-energy <span class="math notranslate nohighlight">\(\Sigma(\omega+i\eta)\)</span> can be computed directly by setting <code class="docutils literal notranslate"><span class="pre">solver</span> <span class="pre">=</span> <span class="pre">impurity_solver</span></code> in the <code class="docutils literal notranslate"><span class="pre">[post.anacont]</span></code> block and running <code class="docutils literal notranslate"><span class="pre">dcore_anacont</span></code>. See <a class="reference internal" href="../../analytic_continuation/impurity_solver.html"><span class="doc">Real-frequency self-energy from the impurity solver</span></a> for details.</p>
+<p>If the dimension of the <span class="math notranslate nohighlight">\(N \pm 1\)</span>-particle states does not exceed <code class="docutils literal notranslate"><span class="pre">dim_full_diag</span></code>, the Lehmann representation is used. Otherwise, the Lanczos method (continued fraction) is used irrespective of <code class="docutils literal notranslate"><span class="pre">gf_solver</span></code>. The number of steps is given by <code class="docutils literal notranslate"><span class="pre">ncv_omega</span></code>. More steps are necessary for smaller <code class="docutils literal notranslate"><span class="pre">eta</span></code> and for more bath sites. The relative error of the Green’s function is estimated from the residual of the last step and printed. If it exceeds 1e-2, a warning is printed as well. Increase <code class="docutils literal notranslate"><span class="pre">ncv_omega</span></code> in this case. If the warning remains, increase <code class="docutils literal notranslate"><span class="pre">eta</span></code>.</p>
 </section>
 <section id="standard-output">
 <h2>Standard output<a class="headerlink" href="#standard-output" title="Link to this heading">¶</a></h2>

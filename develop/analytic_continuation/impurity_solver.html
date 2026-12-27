@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="../">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Real-frequency self-energy from the impurity solver &#8212; DCore  documentation</title>
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=0fc419ee" />
+    <link rel="stylesheet" type="text/css" href="../_static/wild.css?v=755527b2" />
+    <link rel="stylesheet" type="text/css" href="../_static/plot_directive.css" />
+    <link rel="stylesheet" type="text/css" href="../_static/dcore.css?v=1e19043f" />
+    <script src="../_static/documentation_options.js?v=5929fcd5"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js"></script>
+    <link rel="author" title="About these documents" href="../about.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="How to use an external AC code" href="external_code.html" />
+    <link rel="prev" title="Analytic continuation with the sparse-modeling method" href="spm.html" /> 
+  </head><body>
+    <div class="related" role="navigation" aria-label="Related">
+      <h3>Navigation</h3>
+      <ul>
+        <li class="right" style="margin-right: 10px">
+          <a href="external_code.html" title="How to use an external AC code"
+             accesskey="N">next</a></li>
+        <li class="right" >
+          <a href="spm.html" title="Analytic continuation with the sparse-modeling method"
+             accesskey="P">previous</a> |</li>
+        <li class="nav-item nav-item-0"><a href="../index.html">DCore  documentation</a> &#187;</li>
+          <li class="nav-item nav-item-1"><a href="../reference.html" >Reference Manual</a> &#187;</li>
+          <li class="nav-item nav-item-2"><a href="../analytic_continuation.html" accesskey="U">Analytic continuation</a> &#187;</li>
+        <li class="nav-item nav-item-this"><a href="">Real-frequency self-energy from the impurity solver</a></li> 
+      </ul>
+    </div>  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          <div class="body" role="main">
+            
+  <section id="real-frequency-self-energy-from-the-impurity-solver">
+<h1>Real-frequency self-energy from the impurity solver<a class="headerlink" href="#real-frequency-self-energy-from-the-impurity-solver" title="Link to this heading">¶</a></h1>
+<p>The exact-diagonalization solver <a class="reference internal" href="../impuritysolvers/scipy/scipy.html"><span class="doc">scipy/sparse</span></a> can compute the self-energy on the real-frequency axis, <span class="math notranslate nohighlight">\(\Sigma(\omega+i\eta)\)</span>, without analytic continuation.
+After the DMFT calculation with <code class="docutils literal notranslate"><span class="pre">dcore</span></code> has converged, <code class="docutils literal notranslate"><span class="pre">dcore_anacont</span></code> solves the impurity problem once more and saves the self-energy in the same format as the other methods, so that <code class="docutils literal notranslate"><span class="pre">dcore_spectrum</span></code> can be executed subsequently.</p>
+<p>The method is chosen by <code class="docutils literal notranslate"><span class="pre">solver</span></code> in the <code class="docutils literal notranslate"><span class="pre">[post.anacont]</span></code> block:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="p">[</span><span class="n">post</span><span class="o">.</span><span class="n">anacont</span><span class="p">]</span>
+<span class="n">solver</span> <span class="o">=</span> <span class="n">impurity_solver</span>
+<span class="n">omega_min</span> <span class="o">=</span> <span class="o">-</span><span class="mf">6.0</span>
+<span class="n">omega_max</span> <span class="o">=</span> <span class="mf">6.0</span>
+<span class="n">Nomega</span> <span class="o">=</span> <span class="mi">101</span>
+
+<span class="p">[</span><span class="n">post</span><span class="o">.</span><span class="n">anacont</span><span class="o">.</span><span class="n">impurity_solver</span><span class="p">]</span>
+<span class="n">eta</span> <span class="o">=</span> <span class="mf">0.01</span>
+</pre></div>
+</div>
+<p>See <a class="reference internal" href="pade.html"><span class="doc">Analytic continuation with the Pade approximation</span></a> for the common parameters in <code class="docutils literal notranslate"><span class="pre">[post.anacont]</span></code>.
+<code class="docutils literal notranslate"><span class="pre">eta</span></code> is the imaginary part of the frequency, which must be positive.</p>
+<p>The impurity solver and its parameters are read from the <code class="docutils literal notranslate"><span class="pre">[impurity_solver]</span></code> block. <code class="docutils literal notranslate"><span class="pre">dcore_anacont</span></code> stops with an error message if the solver does not support real frequencies.
+The number of MPI processes can be specified by the <code class="docutils literal notranslate"><span class="pre">--np</span></code> option of <code class="docutils literal notranslate"><span class="pre">dcore_anacont</span></code>.</p>
+<section id="remarks">
+<h2>Remarks<a class="headerlink" href="#remarks" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p>The self-energy is symmetrized according to <code class="docutils literal notranslate"><span class="pre">time_reversal</span></code>, <code class="docutils literal notranslate"><span class="pre">time_reversal_transverse</span></code>, and <code class="docutils literal notranslate"><span class="pre">symmetry_generators</span></code> in the <code class="docutils literal notranslate"><span class="pre">[control]</span></code> block, as in <code class="docutils literal notranslate"><span class="pre">dcore</span></code>.</p></li>
+<li><p>The impurity problem is solved once more, starting from the last results of <code class="docutils literal notranslate"><span class="pre">dcore</span></code>. Hence, the self-energy corresponds to the next iteration. The maximum change of the Matsubara self-energy is printed. If it is not small, continue the DMFT iteration. The results of <code class="docutils literal notranslate"><span class="pre">dcore</span></code> are not changed.</p></li>
+<li><p>Run <code class="docutils literal notranslate"><span class="pre">dcore_anacont</span></code> in the directory where <code class="docutils literal notranslate"><span class="pre">dcore</span></code> was executed, since <code class="docutils literal notranslate"><span class="pre">seedname.h5</span></code> and <code class="docutils literal notranslate"><span class="pre">seedname.out.h5</span></code> are read as well as <code class="docutils literal notranslate"><span class="pre">seedname_sigma_iw.npz</span></code>.</p></li>
+<li><p>The bath is discrete in the exact-diagonalization method. Hence, the self-energy consists of delta functions broadened by <code class="docutils literal notranslate"><span class="pre">eta</span></code>. The spectrum should be interpreted after checking its dependence on <code class="docutils literal notranslate"><span class="pre">eta</span></code> and on the number of bath sites.</p></li>
+<li><p>The self-energy obtained in this way can be used for testing the analytic continuation: apply the other methods to the Matsubara self-energy of the same calculation, and compare the results. Use the same <code class="docutils literal notranslate"><span class="pre">eta</span></code> for the Pade approximation.</p></li>
+</ul>
+</section>
+</section>
+
+
+            <div class="clearer"></div>
+          </div>
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+<h3><a href="../index.html">Table of Contents</a></h3>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../about.html">About DCore</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../install.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../tutorial.html">Tutorial</a></li>
+<li class="toctree-l1 current"><a class="reference internal" href="../reference.html">Reference Manual</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="../reference/programs.html">Programs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/input.html">Input-file format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/output.html">Output-file format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../impuritysolvers.html">Impurity solvers</a></li>
+<li class="toctree-l2 current"><a class="reference internal" href="../analytic_continuation.html">Analytic continuation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../tools.html">Tools</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../support.html">Support</a></li>
+</ul>
+
+  <div>
+    <h4>Previous topic</h4>
+    <p class="topless"><a href="spm.html"
+                          title="previous chapter">Analytic continuation with the sparse-modeling method</a></p>
+  </div>
+  <div>
+    <h4>Next topic</h4>
+    <p class="topless"><a href="external_code.html"
+                          title="next chapter">How to use an external AC code</a></p>
+  </div>
+<search id="searchbox" style="display: none" role="search">
+  <h3 id="searchlabel">Quick search</h3>
+    <div class="searchformwrapper">
+    <form class="search" action="../search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script>
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="related" role="navigation" aria-label="Related">
+      <h3>Navigation</h3>
+      <ul>
+        <li class="right" style="margin-right: 10px">
+          <a href="external_code.html" title="How to use an external AC code"
+             >next</a></li>
+        <li class="right" >
+          <a href="spm.html" title="Analytic continuation with the sparse-modeling method"
+             >previous</a> |</li>
+        <li class="nav-item nav-item-0"><a href="../index.html">DCore  documentation</a> &#187;</li>
+          <li class="nav-item nav-item-1"><a href="../reference.html" >Reference Manual</a> &#187;</li>
+          <li class="nav-item nav-item-2"><a href="../analytic_continuation.html" >Analytic continuation</a> &#187;</li>
+        <li class="nav-item nav-item-this"><a href="">Real-frequency self-energy from the impurity solver</a></li> 
+      </ul>
+    </div>
+    <div class="footer" role="contentinfo">
+    &#169; Copyright 2017, The University of Tokyo.
+    </div>
+  </body>
+</html>

@@ -18,11 +18,13 @@ The following table shows which blocks are used by each program.
     [post.check]        ,     ,    , Yes,    , 
     [post.anacont]      ,     ,    ,    , Yes, 
     [post.anacont.pade] ,     ,    ,    , Yes, 
+    [post.anacont.impurity_solver] ,     ,    ,    , Yes, 
     [post.anacont.spm]  ,     ,    ,    , Yes, 
     [post.spectrum]     ,     ,    ,    ,    , Yes
     [mpi]               ,     , Yes,    ,    , Yes
 
 For example, we can see that ``dcore_pre`` reads only [model] and [pre] blocks. Therefore, ``dcore_pre`` needs to be re-executed only when the parameters in [model] and [pre] blocks are changed.
+``dcore_anacont`` also reads [impurity_solver], [control], and [mpi] blocks when ``solver = impurity_solver`` in [post.anacont].
 
 The parameters included in each block are explained below.
 
@@ -133,6 +135,14 @@ This block includes parameters that are solely used by ``dcore_anacont``.
 This block includes parameters that are solely used by ``dcore_anacont`` when ``solver = pade`` in ``[post.anacont]``.
 
 .. include:: post.anacont.pade_desc.txt
+
+[post.anacont.impurity_solver] block
+------------------------------------
+
+This block includes parameters that are solely used by ``dcore_anacont`` when ``solver = impurity_solver`` in ``[post.anacont]``.
+The blocks ``[impurity_solver]``, ``[control]``, and ``[mpi]`` are also read in this case.
+
+.. include:: post.anacont.impurity_solver_desc.txt
 
 [post.anacont.spm] block
 ---------------------------
