@@ -24,10 +24,20 @@ import numpy
 from dcore._dispatcher import MeshReFreq
 from dcore.version import version, print_header
 from dcore.program_options import create_parser, parse_parameters
-from dcore.anacont import pade, spm
+from dcore.anacont import impurity_solver, pade, spm
 
 
-def dcore_anacont(inifile):
+def dcore_anacont(inifile, np=1):
+    """
+    Main routine for the analytic continuation
+
+    Parameters
+    ----------
+    inifile : string
+        Input-file name
+    np : int
+        Number of MPI processes (used only for solver = impurity_solver)
+    """
     # tool is removed but read for error message
     parser = create_parser(["system", "model", "tool", "post", "post.anacont"])
     parser.read(inifile)
@@ -67,6 +77,8 @@ def dcore_anacont(inifile):
             params_ac["post.anacont.spm"],
             params_ac["post.anacont.spm.solver"],
         )
+    elif solver == "impurity_solver":
+        data_w = impurity_solver.anacont(inifile, mesh_w, np)
     else:
         sys.exit("ERROR: Unknown anacont solver " + solver)
     omega = numpy.array(list(mesh_w.values()))
@@ -131,9 +143,15 @@ def run():
         help="Input filename(s)",
     )
     parser.add_argument(
+        "--np",
+        type=int,
+        default=1,
+        help="Number of MPI processes (used only for solver = impurity_solver)",
+    )
+    parser.add_argument(
         "--version", action="version", version="DCore {}".format(version)
     )
 
     args = parser.parse_args()
 
-    dcore_anacont(args.path_input_files)
+    dcore_anacont(args.path_input_files, args.np)

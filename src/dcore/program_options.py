@@ -45,7 +45,7 @@ def create_parser(target_sections=None):
     Create a parser for all program options of DCore
     """
     if target_sections is None:
-        parser = TypedParser(['mpi', 'model', 'pre', 'system', 'impurity_solver', 'control', 'post', 'post.anacont', 'post.anacont.pade', 'post.anacont.spm', 'post.anacont.spm.solver', 'post.spectrum', 'post.check', 'bse', 'vertex', 'sparse_bse'])
+        parser = TypedParser(['mpi', 'model', 'pre', 'system', 'impurity_solver', 'control', 'post', 'post.anacont', 'post.anacont.pade', 'post.anacont.impurity_solver', 'post.anacont.spm', 'post.anacont.spm.solver', 'post.spectrum', 'post.check', 'bse', 'vertex', 'sparse_bse'])
     else:
         parser = TypedParser(target_sections)
 
@@ -152,6 +152,9 @@ def create_parser(target_sections=None):
     parser.add_option( "post.anacont.pade", "n_min", int, 0, "lower bound of the number of used Matsubara frequency",)
     parser.add_option( "post.anacont.pade", "n_max", int, 100000000, "upper bound of the number of used Matsubara frequency",)
     parser.add_option( "post.anacont.pade", "eta", float, 0.01, "Imaginary Frequency shift to avoid divergence",)
+
+    # [post.anacont.impurity_solver]
+    parser.add_option("post.anacont.impurity_solver", "eta", float, 0.01, "Imaginary part of the frequency, omega + i*eta. The spectrum is broadened by this value.")
 
     # [post.anacont.spm]
     parser.add_option("post.anacont.spm", "n_matsubara", int, 100000, "number of tau points")
@@ -342,6 +345,11 @@ def parse_parameters(params):
             sys.exit(f"ERROR: n_min={params['post.anacont.pade']['n_min']} must be a positive integer.")
         if params['post.anacont.pade']['n_max'] < params['post.anacont.pade']['n_min']:
             sys.exit(f"ERROR: n_max={params['post.anacont.pade']['n_max']} must be greater than or equals to n_min={params['post.anacont.pade']['n_min']}.")
+
+    if 'post.anacont.impurity_solver' in params:
+        eta = params['post.anacont.impurity_solver']['eta']
+        if eta <= 0:
+            sys.exit(f"ERROR: eta={eta} must be a positive float.")
 
     if 'post.anacont.spm' in params:
         if params['post.anacont.spm']['n_matsubara'] <= 0:

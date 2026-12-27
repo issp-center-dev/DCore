@@ -271,9 +271,169 @@ def test_lanczos_matches_lehmann(nf, pm):
     np.testing.assert_allclose(got, ref, atol=1e-10)
 
 
+def _lanczos_gf(H, v, omega, ncv, **kwargs):
+    return _lanczos.LanczosEigenSolver(H).calc_gf(omega, v, ncv, **kwargs)
+
+
 def test_lanczos_gf_keeps_input_vector():
     _, _, v, H, _, _ = _hermitian_case(seed=1, nf=4)
     v = 3.0 * v
     v_org = v.copy()
-    _lanczos.LanczosEigenSolver(H).calc_gf(np.array([1j]), v, ncv=4)
+    _lanczos_gf(H, v, np.array([1j]), ncv=4)
     np.testing.assert_array_equal(v, v_org)
+
+
+def test_lanczos_gf_stops_when_krylov_space_is_exhausted():
+    # H does not mix the first two states with the others: the Krylov space has dimension 2
+    H = sp.block_diag([[[1.0, 0.5], [0.5, -1.0]], np.diag(np.arange(2.0, 8.0))]).tocsr()
+    v = np.zeros(8, dtype=complex)
+    v[0] = 2.0
+    omega = np.linspace(-3, 3, 7) + 0.1j
+    ref = [4 * np.linalg.inv(w * np.eye(8) - H.toarray())[0, 0] for w in omega]
+    np.testing.assert_allclose(_lanczos_gf(H, v, omega, ncv=8), ref, atol=1e-10)
+
+
+def test_lanczos_gf_of_zero_vector_is_zero():
+    # e.g. c|n> of an orbital that is empty in |n>
+    _, _, v, H, _, _ = _hermitian_case(seed=3, nf=4)
+    got = _lanczos_gf(H, 0 * v, np.array([0.1j, 1.0 + 0.1j]), ncv=4)
+    np.testing.assert_array_equal(got, 0)
+
+
+def test_lanczos_gf_without_reorthogonalization_on_real_axis():
+    dim = 400
+    rng = np.random.default_rng(4)
+    ev = np.sort(rng.uniform(-3, 3, dim))
+    H = sp.diags(ev).tocsr()
+    v = rng.standard_normal(dim) + 0j
+    omega = np.linspace(-4, 4, 41) + 0.1j
+    ref = (np.abs(v)**2 / (omega[:, None] - ev)).sum(axis=1)
+    got = _lanczos_gf(H, v, omega, ncv=300, reorthogonalize=False)
+    np.testing.assert_allclose(got, ref, atol=1e-6 * np.abs(ref).max())
+
+
+def _run_main(tmp_path, monkeypatch, h0, umat, **kwargs):
+    import json
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, 'argv', ['scipy_sparse_main.py', 'input.json'])
+    np.save('h0.npy', h0)
+    np.save('umat.npy', umat)
+    params = dict(n_flavors=umat.shape[0], n_sites=h0.shape[0] // 2, beta=5.0, n_eigen=4, n_iw=13,
+                  flag_spin_conserve=1, dim_full_diag=10, particle_numbers='all',
+                  weight_threshold=0.0, ncv=None, eigen_solver='eigsh',
+                  gf_solver='bicgstab', check_n_eigen=False, check_orthonormality=True,
+                  file_h0='h0.npy', file_umat='umat.npy')
+    params.update(kwargs)
+    Path('input.json').write_text(json.dumps(params))
+    _solver.main()
+
+
+def _hubbard_umat(U):
+    umat = np.zeros((2, 2, 2, 2))
+    umat[0, 1, 0, 1] = umat[1, 0, 1, 0] = U
+    return umat
+
+
+def test_real_frequency_gf_of_atom(tmp_path, monkeypatch):
+    _run_main(tmp_path, monkeypatch, -np.eye(2), _hubbard_umat(2.0),
+              omega_min=-2.0, omega_max=3.0, n_omega=11, eta=0.1)
+    z = np.linspace(-2.0, 3.0, 11) + 0.1j
+    expected = 0.5 / (z - 1) + 0.5 / (z + 1)
+    gf_w = np.load('gf_w.npy')
+    assert gf_w.shape == (2, 2, 11)
+    np.testing.assert_allclose(gf_w[0, 0], expected, atol=1e-12)
+    np.testing.assert_allclose(gf_w[1, 1], expected, atol=1e-12)
+    np.testing.assert_allclose(gf_w[0, 1], 0, atol=1e-12)
+
+
+def test_real_frequency_gf_is_not_calculated_by_default(tmp_path, monkeypatch):
+    _run_main(tmp_path, monkeypatch, -np.eye(2), _hubbard_umat(2.0))
+    assert not Path('gf_w.npy').exists()
+
+
+@pytest.mark.parametrize("gf_solver", ['bicgstab', 'lanczos'])
+def test_real_frequency_gf_without_full_diagonalization(tmp_path, monkeypatch, gf_solver):
+    # Two impurity orbitals and two bath sites with complex hybridization, w1+ w2+ w1- w2- b1+ b2+ b1- b2-
+    h1 = np.diag([-1.2, -0.8, 0.3, -0.4]).astype(complex)
+    h1[0, 1], h1[0, 2], h1[0, 3], h1[1, 2], h1[1, 3] = 0.2 + 0.1j, 0.5, 0.3j, 0.4j, -0.3
+    h1 = np.triu(h1) + np.triu(h1, 1).conj().T
+    imp, bath = [0, 1], [2, 3]
+    h0 = np.zeros((8, 8), dtype=complex)
+    for s in range(2):
+        order = [2*s, 2*s + 1, 4 + 2*s, 5 + 2*s]
+        h0[np.ix_(order, order)] = h1[np.ix_(imp + bath, imp + bath)]
+    umat = np.zeros((4, 4, 4, 4))
+    for i, j in np.ndindex(4, 4):
+        if i != j:
+            umat[i, j, i, j] = 2.0 if i % 2 == j % 2 else 1.0
+    kwargs = dict(beta=20.0, weight_threshold=1e-8, omega_min=-3.0, omega_max=3.0, n_omega=61, eta=0.05)
+
+    _run_main(tmp_path, monkeypatch, h0, umat, dim_full_diag=100, **kwargs)
+    ref = np.load('gf_w.npy')
+    assert np.abs(ref[0, 1]).max() > 0.1
+
+    _run_main(tmp_path, monkeypatch, h0, umat, dim_full_diag=1, n_eigen=12, gf_solver=gf_solver, ncv=70, **kwargs)
+    np.testing.assert_allclose(np.load('gf_w.npy'), ref, atol=1e-6)
+
+
+@pytest.mark.parametrize("reorthogonalize", [True, False])
+@pytest.mark.parametrize("n, k", [(1, 1), (2, 1), (30, 1), (30, 2)])
+def test_lanczos_gf_small_krylov_space(n, k, reorthogonalize):
+    # v consists of k eigenvectors, so that the Lanczos iteration ends after k steps
+    rng = np.random.default_rng(0)
+    evec = np.linalg.qr(rng.normal(size=(n, n)) + 1j * rng.normal(size=(n, n)))[0]
+    eigval = np.linspace(-1, 2, n) + 0.5
+    A = evec @ np.diag(eigval) @ evec.conj().T
+    coef = np.array([0.7, 0.4])[:k]
+    omega = np.array([0.5j, 1 + 0.1j, -3.0])
+    ref = sum(c ** 2 / (omega - e) for c, e in zip(coef, eigval))
+    gf = _lanczos.LanczosEigenSolver(A).calc_gf(omega, evec[:, :k] @ coef, ncv=n, reorthogonalize=reorthogonalize)
+    np.testing.assert_allclose(gf, ref, atol=1e-10)
+
+
+@pytest.mark.parametrize("ev, ncv, eta, converged", [
+    (np.array([-1.0, 1.0]), 1, 0.1, False),   # one step is not enough
+    (np.append(np.linspace(-1, 1, 200), [50.0, 90.0]), 1000, 0.003, False),   # orthogonality is lost
+    (np.linspace(-3, 3, 400), 60, 0.05, False),
+    (np.linspace(-3, 3, 400), 300, 0.1, True),
+    (np.linspace(-3, 3, 5), 100, 0.01, True),   # the Krylov space is exhausted
+])
+def test_lanczos_gf_error(ev, ncv, eta, converged):
+    v = np.random.default_rng(4).standard_normal(ev.size) + 0j
+    omega = np.linspace(-4, 4, 41) + 1j * eta
+    ref = (np.abs(v)**2 / (omega[:, None] - ev)).sum(axis=1)
+    gf, error = _lanczos_gf(sp.diags(ev).tocsr(), v, omega, ncv, reorthogonalize=False, return_error=True)
+    scale = abs(ref).max()
+    actual = abs(gf - ref).max()
+    assert (actual < 1e-6 * scale) == converged
+    assert actual <= error + 1e-9 * scale   # not underestimated
+    if converged:
+        assert error < 1e-4 * scale
+
+
+def test_lanczos_gf_error_needs_imaginary_part():
+    with pytest.raises(ValueError):
+        _lanczos_gf(sp.eye(2, format='csr'), np.array([1, 0j]), np.array([1.0 + 0j]), 2, return_error=True)
+
+
+def test_lanczos_gf_error_of_zero_vector():
+    _, error = _lanczos_gf(sp.eye(2, format='csr'), np.zeros(2, dtype=complex), np.array([1j]), 2, return_error=True)
+    assert error == 0
+
+
+def test_error_of_offdiagonal_elements(monkeypatch):
+    # The errors of the four quadratic forms are added up in the off-diagonal elements in the worst case
+    e = 0.01
+    deviations = iter([-(1 + 1j) / np.sqrt(2) * e] * 2 + [e, 1j * e])
+
+    def calc_gf(self, omega, v, ncv, reorthogonalize=True, return_error=False):
+        return np.full(omega.size, next(deviations), dtype=complex), e
+
+    monkeypatch.setattr(_solver.LanczosEigenSolver, 'calc_gf', calc_gf)
+    Cdag = np.empty(2, dtype=object)
+    Cdag[:] = [sp.csr_matrix((3, 3), dtype=complex)] * 2
+    gf, error = _solver.calc_gf_lanczos(np.array([1j]), Cdag, False, np.zeros(3), 0.0, sp.eye(3, format='csr'), 1, 2,
+                                        return_error=True)
+    actual = np.abs(gf).max()  # the exact result is zero
+    np.testing.assert_allclose(actual, (1 + np.sqrt(2)) * e)
+    np.testing.assert_allclose(error, actual)

@@ -176,6 +176,17 @@ class ScipySolver(SolverBase):
         for key in ['g2_mode', 'g2_num_wf', 'g2_num_wb', 'g2_file_freqs', 'chiloc_num_wb']:
             if params_kw.get(key, None) is not None:
                 params_solver[key] = params_kw[key]
+        # real-frequency self-energy
+        calc_Sigma_w = params_kw.get('calc_Sigma_w', False)
+        if calc_Sigma_w:
+            eta = params_kw.get('eta', 0.01)
+            params_solver.update({
+                'omega_min': params_kw['omega_min'],
+                'omega_max': params_kw['omega_max'],
+                'n_omega': params_kw['n_omega'],
+                'eta': eta,
+                'ncv_omega': params_kw.get('ncv_omega', 500),
+            })
         params_solver['g2_weight_threshold'] = params_kw.get('g2_weight_threshold', 1e-10)
         params_solver['g2_max_block_dim'] = params_kw.get('g2_max_block_dim', 5000)
         # (*) TypeError: Object of type int64 is not JSON serializable
@@ -261,12 +272,13 @@ class ScipySolver(SolverBase):
         #   solver (see extract_H0 for details).
 
         # Rearrange indices (imp_up, imp_dn, bath_up, bath_dn) --> (imp_up, bath_up, imp_dn bath_dn)
+        # A single block (spin-orbit) is not rearranged, because the impurity orbitals should come first.
         index_order =  list(range(self.n_orb))                                      # imp_up
         index_order += list(range(2*self.n_orb, 2*self.n_orb + n_bath))             # bath_up
         index_order += list(range(self.n_orb, 2*self.n_orb))                        # imp_dn
         index_order += list(range(2*self.n_orb + n_bath, 2*self.n_orb + 2*n_bath))  # bath_dn
         index_order = numpy.array(index_order)
-        h0_updn = h0_full[index_order, :][:, index_order]
+        h0_updn = h0_full if self.use_spin_orbit else h0_full[index_order, :][:, index_order]
 
         # Cut H0 into block structure
         n_block = len(self.gf_struct)
@@ -274,7 +286,7 @@ class ScipySolver(SolverBase):
         h0_block = [h0_updn[s*n_inner:(s+1)*n_inner, s*n_inner:(s+1)*n_inner] for s in range(n_block)]
 
         # Construct G0 including bath sites
-        bath_names = [ "bath" + str(i_bath) for i_bath in range(n_bath)]
+        bath_names = [ "bath" + str(i_bath) for i_bath in range(n_bath_so)]
         gf_struct_full = { block: list(inner_names) + bath_names for block, inner_names in list(self.gf_struct.items())}
         g0_full = make_block_gf(GfImFreq, gf_struct_full, self.beta, self.n_iw)
         g0_full << iOmega_n
@@ -289,6 +301,34 @@ class ScipySolver(SolverBase):
                 g0_imp[block].data[:, o1, o2] = g0_full[block].data[:, o1, o2]
 
         self._Sigma_iw << inverse(g0_imp) - inverse(self._Gimp_iw)
+
+        # Compute Sigma_w on omega + i*eta in the same way
+        if calc_Sigma_w:
+            gf_w = np.load("gf_w.npy")
+            mesh_w = MeshReFreq(params_kw['omega_min'], params_kw['omega_max'], params_kw['n_omega'])
+            z = numpy.array(list(mesh_w.values())) + 1j * eta
+            assert gf_w.shape == (self.n_flavors, self.n_flavors, z.size)
+
+            # Error due to the finite number of Lanczos steps
+            gf_w_error = np.load("gf_w_error.npy") / abs(gf_w).max()
+            print(f"  Estimated relative error of G(w): {gf_w_error:.1e}")
+            if gf_w_error > 1e-2:
+                print("  WARNING: The real-frequency Green's function is not converged. Increase ncv_omega{int}"
+                      f" (currently {params_solver['ncv_omega']}) in [impurity_solver], or eta.")
+
+            sigma_w = []
+            for i, block in enumerate(self.block_names):
+                n_imp = self.n_flavors // n_block
+                imp = slice(i * n_imp, (i + 1) * n_imp)
+                g_inv = numpy.linalg.inv(gf_w[imp, imp, :].transpose([2, 0, 1]))
+                g0 = numpy.linalg.inv(z[:, None, None] * numpy.identity(n_inner) - h0_block[i])
+                g0_inv = numpy.linalg.inv(g0[:, :n_imp, :n_imp])
+                sigma_w.append(GfReFreq(mesh=mesh_w, data=g0_inv - g_inv))
+            self._Sigma_w = BlockGf(name_list=self.block_names, block_list=sigma_w, make_copies=False)
+
+    @classmethod
+    def is_gf_realomega_available(cls):
+        return True
 
     @staticmethod
     def _g2_params(params_kw):
