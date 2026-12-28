@@ -260,7 +260,8 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
     Returns
     -------
     eps: [numpy.ndarray] (n_bath,) bath levels
-    hyb: [numpy.ndarray] (n_orb, n_bath) hybridization parameters
+    hyb: [numpy.ndarray] (n_orb, n_bath) hybridization parameters.
+        Complex if delta_iw is not symmetric with respect to the orbitals, otherwise real.
 
     """
     from scipy import optimize
@@ -272,13 +273,25 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
     # fermionic Matsubara freqs
     freqs = numpy.array([1j * (2*i+1) * math.pi / beta for i in range(n_w)])
 
-    # Define distance between delta_iw and delta_fit
-    # delta_fit = sum_{l=1}^{n_bath} V_{o1, l} * V_{l, o2} / (iw - eps_{l})
-    def distance(x):
+    # Real V yields only symmetric matrices, delta_{o1, o2} = delta_{o2, o1}.
+    # Complex V is necessary otherwise, e.g., with the spin-orbit interaction.
+    asymmetry = numpy.abs(delta_iw - delta_iw.transpose(0, 2, 1)).max()
+    is_complex = asymmetry > 1e-6 * numpy.abs(delta_iw).max()
+    n_part = 2 if is_complex else 1
+    print("  hybridization parameters: {} (asymmetry of Delta: {:.1e})".format("complex" if is_complex else "real", asymmetry))
+
+    # x[0:n_bath] -> eps_{l},  the rest -> V_{o,l} (real parts, followed by imaginary parts if complex)
+    def unpack(x):
         _eps = x[0:n_bath]
         if ph_symmetric:
             _eps = _ph_symmetrize(_eps)
-        _hyb = x[n_bath:].reshape(n_orb, n_bath)
+        _hyb = x[n_bath:].reshape(n_part, n_orb, n_bath)
+        return _eps, _hyb[0] + 1j * _hyb[1] if is_complex else _hyb[0]
+
+    # Define distance between delta_iw and delta_fit
+    # delta_fit = sum_{l=1}^{n_bath} V_{o1, l} * V_{o2, l}^* / (iw - eps_{l})
+    def distance(x):
+        _eps, _hyb = unpack(x)
 
         # denom[i,j] = (freqs[i] - eps[j])
         denom = freqs[:, None] - _eps[None, :]
@@ -291,8 +304,7 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
 
     # Determine eps and V which minimize the distance between delta_iw and delta_fit
     dis_min = 1.0e+10
-    # [0:n_bath] -> eps_{l},  [n_bath:n_bath+n_orb*n_bath] -> V_{o,l}
-    result_best = numpy.zeros(n_bath + n_orb * n_bath, dtype=float)
+    result_best = numpy.zeros(n_bath + n_part * n_orb * n_bath, dtype=float)
     for l in range(n_fit):
         # initial guess, random values in the range [-1:1]
         x0 = 2 * numpy.random.rand(result_best.size) - 1
@@ -308,11 +320,7 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
             dis_min = dis
             result_best = result.copy()
 
-    eps = result_best[0:n_bath]
-    if ph_symmetric:
-        eps = _ph_symmetrize(eps)
-    hyb = result_best[n_bath:].reshape(n_orb, n_bath)
-    return eps, hyb
+    return unpack(result_best)
 
 
 def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False, n_fit=5, fit_gtol=1e-5, verbose=False):
@@ -332,7 +340,7 @@ def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False,
     Returns
     -------
     eps: [numpy.ndarray] (2*n_bath,) bath levels
-    hyb: [numpy.ndarray] (2*n_orb, 2*n_bath) hybridization parameters
+    hyb: [numpy.ndarray] (2*n_orb, 2*n_bath) hybridization parameters (complex if necessary)
 
     """
 
@@ -381,6 +389,7 @@ def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False,
         eps_full[n*i:n*(i+1)] = block
 
     # hyb_full = {{hyb[up], 0}, {0, hyb[dn]}}
+    hyb_full = hyb_full.astype(numpy.result_type(*hyb_list))
     for i, block in enumerate(hyb_list):
         m, n = block.shape
         hyb_full[m*i:m*(i+1), n*i:n*(i+1)] = block
@@ -390,7 +399,7 @@ def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False,
     for l in range(eps_full.size):
         print(" %9.5f" %eps_full[l], end="")
         for orb in range(hyb_full.shape[0]):
-            print(" %9.5f" %hyb_full[orb, l], end="")
+            print(" {:9.5f}".format(hyb_full[orb, l]), end="")
         print("")
 
     return eps_full, hyb_full

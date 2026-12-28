@@ -67,14 +67,14 @@ lattice = square
 norb = 2
 nelec = 1.0
 t = -1.0
-kanamori = [(4.0, 0.8, 0.0)]
+kanamori = [(4.0, 0.8, {j_hund})]
 nk = 8
 {extra_model}
 [system]
 T = 0.1
 n_iw = 500
 fix_mu = True
-mu = 0.5
+mu = {mu}
 
 [impurity_solver]
 {solver_block}
@@ -85,7 +85,7 @@ sigma_mix = 1.0
 """
 
 
-def _run_solver(work_dir, seed, solver_block, extra_model="", aux_files=None, block="up"):
+def _run_solver(work_dir, seed, solver_block, extra_model="", aux_files=None, block="up", mu=0.5, j_hund=0.0):
     """Run dcore_pre + dcore for one solver and return the Sigma_iw block (the spin block 'up'
     by default, or the combined 'ud' block for a spin-orbit model)."""
     from dcore.dcore_pre import dcore_pre
@@ -99,7 +99,7 @@ def _run_solver(work_dir, seed, solver_block, extra_model="", aux_files=None, bl
     ini = os.path.join(work_dir, seed + ".ini")
     with open(ini, "w") as f:
         f.write(_MODEL_TEMPLATE.format(seed=seed, solver_block=solver_block,
-                                       extra_model=extra_model))
+                                       extra_model=extra_model, mu=mu, j_hund=j_hund))
 
     cwd = os.getcwd()
     os.chdir(work_dir)
@@ -297,3 +297,23 @@ def test_hphi_braket_spin_orbit_matches_scipy_sparse(sigma_scipy_so, tmp_path, m
     assert numpy.abs(ref[:, 0, 2]).max() > 0.1
     diff = numpy.abs(sigma_hphi - ref).max()
     assert diff < 5e-3, f"spin-orbit bra/ket vs scipy/sparse mismatch over full omega_n: {diff}"
+
+
+@pytest.mark.parametrize("mu", [-0.3, 6.0], ids=["near-empty", "near-full"])
+@pytest.mark.parametrize("route", ["spin-orbit", "ne-only", "ne-2sz"])
+def test_hphi_braket_near_empty_and_full(route, mu, tmp_path, monkeypatch):
+    """The empty and the fully occupied states contribute to the thermal average when the impurity
+    is nearly empty or nearly full. At these mu, their weight is not small. The Hund coupling makes
+    the one-body term from the reordering of the interaction nonzero."""
+    monkeypatch.setenv("DCORE_HPHI_BRAKET", "1")
+    monkeypatch.setenv("DCORE_HPHI_FORCE_NE_SECTORS", "1" if route == "ne-only" else "0")
+    if route == "spin-orbit":
+        kwargs = dict(extra_model=_SO_MODEL, aux_files={"cf_so.in": _SO_CRYSTAL_FIELD}, block="ud", mu=mu, j_hund=0.3)
+    else:
+        kwargs = dict(extra_model=_OFFDIAG_MODEL, aux_files={"cf.in": _CRYSTAL_FIELD}, mu=mu, j_hund=0.3)
+    solver_block = f"name = HPhi\nexec_path{{str}} = {HPHI_EXEC}\nn_bath{{int}} = 0\nexct{{int}} = 16\nnp{{int}} = 1"
+    for name in ["ref", "hphi"]:
+        (tmp_path / name).mkdir()
+    ref = _run_solver(str(tmp_path / "ref"), "ref", "name = scipy/sparse\nn_bath{int} = 0", **kwargs)
+    sigma_hphi = _run_solver(str(tmp_path / "hphi"), "hphi", solver_block, **kwargs)
+    assert numpy.abs(sigma_hphi - ref).max() < 5e-3

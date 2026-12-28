@@ -124,11 +124,15 @@ def test_spin_orbit(tmp_path, monkeypatch, n_bath):
     U, n_iw = 2.0, 1000
     level = np.array([[-0.8, 0.2 - 0.3j], [0.2 + 0.3j, -0.6]])
     iw = 1j * (2 * np.arange(-n_iw, n_iw) + 1) * np.pi / BETA
-    delta = sum(v ** 2 / (iw - e) for v, e in [(0.6, -0.7), (0.4, 0.9)][:n_bath]) + 0 * iw
+    # different hybridization of the two spins, mixed so that Delta_{ab} != Delta_{ba}
+    rot = np.array([[0.8, 0.6j], [0.6j, 0.8]])
+    delta = sum((np.diag([v ** 2, 0.5 * v ** 2]) / (iw[:, None, None] - e)
+                 for v, e in [(0.6, -0.7), (0.4, 0.9)][:n_bath]), np.zeros((2 * n_iw, 2, 2)))
+    delta = rot @ delta @ rot.conj().T
     gf_struct = {'ud': [0, 1]}
     sol = ScipySolver(BETA, gf_struct, _umat(U), n_iw)
     G0 = make_block_gf(GfImFreq, gf_struct, BETA, n_iw)
-    G0['ud'].data[:] = np.linalg.inv((iw - delta)[:, None, None] * np.eye(2) - level)
+    G0['ud'].data[:] = np.linalg.inv(iw[:, None, None] * np.eye(2) - delta - level)
     sol.set_G0_iw(G0)
     sol.solve(None, "", _params(n_bath=n_bath, weight_threshold=1e-14))
     h0 = np.load("h0.in.npy")   # impurity orbitals first
@@ -138,6 +142,9 @@ def test_spin_orbit(tmp_path, monkeypatch, n_bath):
         return np.linalg.inv(g0) - np.linalg.inv(_dense_gf_matrix(h0, U, z))
 
     assert abs(h0[0, 1]) > 0.1
+    np.testing.assert_allclose(h0, h0.conj().T, atol=1e-14)
+    np.testing.assert_allclose([np.linalg.inv(x * np.eye(len(h0)) - h0)[:2, :2] for x in iw[n_iw:]],
+                               G0['ud'].data[n_iw:], atol=1e-4)
     np.testing.assert_allclose(sol.get_Sigma_w()['ud'].data, sigma(Z), atol=1e-8)
     np.testing.assert_allclose(sol.get_Sigma_iw()['ud'].data[n_iw:n_iw + 10], sigma(iw[n_iw:n_iw + 10]), atol=1e-8)
 

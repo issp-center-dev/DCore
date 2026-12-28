@@ -249,24 +249,79 @@ def enumerate_ne_sectors(n_site):
 
 
 def ne_initial_sectors(n_site, exct):
-    """Split the Ne-only sectors into the ones the spin-orbit (HubbardNConserved) bra/ket route
-    can actually run as thermally occupied INITIAL sectors, and the boundary sectors it must drop.
+    """Split the Ne-only sectors into the ones HPhi runs as thermally occupied INITIAL sectors in
+    the spin-orbit (HubbardNConserved) bra/ket route, and the boundary sectors it cannot run.
 
     HPhi cannot run the vacuum sector (Ne = 0; it rejects Ncond = 0) nor, due to a
     HubbardNConserved Hilbert-construction (sz()) edge case, the fully occupied sector
-    (Ne = 2*n_site). Both are single states and are excluded as INITIAL sectors; interior sectors
-    still reach those boundary EXCITED spaces through their Ne+-1 transitions. Dropping the two
-    boundary initial sectors makes the finite-T trace exact only when neither boundary state
-    carries appreciable Boltzmann weight (i.e. the impurity is not near-empty or near-full).
+    (Ne = 2*n_site). Both are single states, and ``boundary_sector_contributions`` computes them
+    without HPhi. Interior sectors reach those two as EXCITED spaces through their Ne+-1
+    transitions.
 
-    Returns ``(kept, dropped)`` where ``kept`` is the list of runnable sector dicts
-    (``{'Ne', 'dim'}``) and ``dropped`` is the sorted list of omitted Ne values.
+    Returns ``(interior, boundary)`` where ``interior`` is the list of the sector dicts
+    (``{'Ne', 'dim'}``) for HPhi and ``boundary`` is the sorted list of the other Ne values.
     """
     ne_lo, ne_hi = 1, 2 * n_site - 1
     runnable = [s for s in enumerate_ne_sectors(n_site) if min(exct, s['dim']) >= 1]
-    kept = [s for s in runnable if ne_lo <= s['Ne'] <= ne_hi]
-    dropped = sorted({s['Ne'] for s in runnable if not (ne_lo <= s['Ne'] <= ne_hi)})
-    return kept, dropped
+    interior = [s for s in runnable if ne_lo <= s['Ne'] <= ne_hi]
+    boundary = sorted({s['Ne'] for s in runnable if not (ne_lo <= s['Ne'] <= ne_hi)})
+    return interior, boundary
+
+
+def boundary_sector_contributions(transfer, interall, n_site, n_orb, iw):
+    """Exact Green's function from the empty (Ne = 0) and the fully occupied (Ne = 2*n_site) states.
+
+    Each sector is a single state, and one electron added to the empty state or one hole in the
+    full state is a one-body problem. The Hamiltonian is the one passed to HPhi:
+        H = - sum t c_1^+ c_2 + sum U c_1^+ c_2 c_3^+ c_4
+
+    - empty: E = 0 and G(iw) = (iw - h)^{-1}, where h is H in the space of one electron.
+    - full: E = <H> and G(iw) = (iw - h)^{-1}, where [c_i, H] |full> = sum_j h_ij c_j |full>.
+
+    Parameters
+    ----------
+    transfer : dict
+        {(i1, s1, i2, s2): t}
+    interall : list of (i1, s1, i2, s2, i3, s3, i4, s4, U)
+    n_site : int
+        Number of sites including the bath
+    n_orb : int
+        Number of the impurity orbitals, which are the first sites
+    iw : 1D array of complex
+        Frequencies
+
+    Returns
+    -------
+    list of (Ne, G, E), where G has the shape (n_orb, 2, n_orb, 2, 1, len(iw)) as that of
+    ``calc_one_body_green_core_parallel``
+    """
+    n_so = 2 * n_site
+    h_empty = numpy.zeros((n_so, n_so), dtype=complex)
+    for (i1, s1, i2, s2), t in transfer.items():
+        h_empty[i1 + s1 * n_site, i2 + s2 * n_site] -= t
+    h_full = h_empty.copy()
+    e_full = numpy.trace(h_empty)
+    for i1, s1, i2, s2, i3, s3, i4, s4, u in interall:
+        f1, f2, f3, f4 = i1 + s1 * n_site, i2 + s2 * n_site, i3 + s3 * n_site, i4 + s4 * n_site
+        if f2 == f3:
+            h_empty[f1, f4] += u
+        if f3 == f4:
+            h_full[f1, f2] += u
+        if f1 == f2:
+            h_full[f3, f4] += u
+        if f1 == f4:
+            h_full[f3, f2] -= u
+        if f1 == f2 and f3 == f4:
+            e_full += u
+
+    impurity = [o + s * n_site for o in range(n_orb) for s in range(2)]
+    results = []
+    for ne, h, e in [(0, h_empty, 0.0), (n_so, h_full, e_full.real)]:
+        eigval, eigvec = numpy.linalg.eigh(h)
+        v = eigvec[impurity, :]
+        g = numpy.einsum('ak,bk,kw->abw', v, v.conj(), 1. / (iw[None, :] - eigval[:, None]))
+        results.append((ne, g.reshape((n_orb, 2, n_orb, 2, 1, len(iw))), float(e)))
+    return results
 
 
 def gf_parallel_layout(mpirun_command, np_total, n_procs_per_hphi):
@@ -441,7 +496,11 @@ class HPhiSolver(SolverBase):
         # H0 is extracted from the tail of the Green's function.
         self._Delta_iw = delta(self._G0_iw)
 
-        bath_levels, bath_hyb = extract_bath_params(self._Delta_iw, self.beta, self.block_names, n_bath, **fit_params)
+        n_bath_so = n_bath
+        if self.use_spin_orbit:
+            n_bath_so *= 2  # for up and down spins
+
+        bath_levels, bath_hyb = extract_bath_params(self._Delta_iw, self.beta, self.block_names, n_bath_so, **fit_params)
         assert bath_levels.shape == (2*n_bath,)
         assert bath_hyb.shape == (self.n_flavors, 2*n_bath)
 
@@ -694,22 +753,11 @@ class HPhiSolver(SolverBase):
                                             env=env_eigen)
                 return read_eigenenergies(os.path.join('output', 'zvo_energy.dat'))
 
-            # Boundary-sector limitation of the Ne-only (HubbardNConserved) route: HPhi cannot run
-            # the vacuum sector (Ne = 0; it rejects Ncond = 0) nor, due to a HubbardNConserved
-            # Hilbert-construction (sz()) edge case, the fully occupied sector (Ne = 2*n_site).
-            # Both are single states (dim = 1). Dropping them makes the finite-T trace exact ONLY
-            # when neither boundary state carries appreciable Boltzmann weight -- i.e. the impurity
-            # is not near-empty or near-full. This holds for typical partial fillings but NOT in
-            # extreme chemical-potential / crystal-field regimes, where the result would be biased.
-            # It is therefore dropped EXPLICITLY (loud warning, not silent); an exact treatment of
-            # the two dim-1 edges is a known follow-up.
-            all_sectors, dropped = ne_initial_sectors(n_site, exct)
-            if dropped:
-                print("Warning: the spin-orbit (HubbardNConserved) bra/ket route cannot run the "
-                      "boundary Ne sectors {}; they are dropped. The finite-T trace is exact only "
-                      "if these near-empty/near-full states are thermally negligible (typical "
-                      "partial filling) -- verify the filling is not extreme.".format(dropped),
-                      file=sys.stderr)
+            # HPhi cannot run Ne = 0 and Ne = 2*n_site in this route (see ne_initial_sectors).
+            # Their contributions are computed exactly here.
+            all_sectors, _ = ne_initial_sectors(n_site, exct)
+            iw = 1j * numpy.pi / self.beta * (2 * numpy.arange(self.n_iw) + 1)
+            boundary = boundary_sector_contributions(transfer_hphi, interall, n_site, self.n_orb, iw)
             if sector_weight_threshold > 0.0:
                 gs = []
                 for sec in all_sectors:
@@ -718,7 +766,7 @@ class HPhiSolver(SolverBase):
                         gs.append((sec, float(e.min())))
                 if not gs:
                     raise RuntimeError("No Ne sector produced eigenstates.")
-                e_gs_global = min(e for _, e in gs)
+                e_gs_global = min([e for _, e in gs] + [e for _, _, e in boundary])
                 sectors = [sec for sec, e in gs
                            if min(exct, sec['dim']) * numpy.exp(-self.beta * (e - e_gs_global))
                            > sector_weight_threshold]
@@ -728,6 +776,10 @@ class HPhiSolver(SolverBase):
                 sectors = all_sectors
 
             contributions = []
+            for Ne, G_sec, E_sec in boundary:
+                contributions.append((G_sec, E_sec, 1.0))
+                print("  Ne sector Ne={:2d} dim={:5d} E={:.6g} (without HPhi)".format(Ne, 1, E_sec), flush=True)
+            n_boundary = len(contributions)
             for sec in sectors:
                 Ne, dim = sec['Ne'], sec['dim']
                 exct_sec = min(exct, dim)
@@ -741,11 +793,12 @@ class HPhiSolver(SolverBase):
                 Z_sec = float(numpy.sum(numpy.exp(-self.beta * (energies - E_min_sec))))
                 p_common = (self.n_orb, T_list, exct_sec, eta, exec_path, "zvo", "./output",
                             exct_sec, gf_mpi_prefix)
-                G_sec = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, ne_only=Ne, env=env_gf)
+                G_sec = calc_one_body_green_core_parallel(p_common, max_workers=n_outer, ne_only=(Ne, n_site),
+                                                         env=env_gf)
                 contributions.append((G_sec, E_min_sec, Z_sec))
                 print("  Ne sector Ne={:2d} dim={:5d} exct={:3d} E_min={:.6g} Z={:.3g}".format(
                     Ne, dim, exct_sec, E_min_sec, Z_sec), flush=True)
-            if not contributions:
+            if not all_sectors or (sectors and len(contributions) == n_boundary):
                 raise RuntimeError("No Ne sector produced eigenstates.")
             E_min_global = min(c[1] for c in contributions)
             weights = [c[2] * numpy.exp(-self.beta * (c[1] - E_min_global)) for c in contributions]
@@ -813,6 +866,12 @@ class HPhiSolver(SolverBase):
             h0_full[t.s1, t.i1, t.s2, t.i2] = -t.t
         h0_full = h0_full.reshape((2*n_site, 2*n_site))
 
+        if self.use_spin_orbit:
+            # Rearrange indices (imp_up, bath_up, imp_dn, bath_dn) --> (imp_up, imp_dn, bath_up, bath_dn)
+            index = numpy.arange(2*n_site).reshape((2, n_site))
+            index_order = numpy.concatenate([index[:, :self.n_orb].ravel(), index[:, self.n_orb:].ravel()])
+            h0_full = h0_full[index_order, :][:, index_order]
+
         # TODO: move into a function -- begin
         # Cut H0 into block structure
         n_block = len(self.gf_struct)
@@ -820,8 +879,7 @@ class HPhiSolver(SolverBase):
         h0_block = [h0_full[s*n_inner:(s+1)*n_inner, s*n_inner:(s+1)*n_inner] for s in range(n_block)]
 
         # Construct G0 including bath sites
-        bath_names = ["bath" + str(i_bath) for i_bath in range(n_bath)]
-        bath_names = ["bath" + str(i_bath) for i_bath in range(n_bath)]
+        bath_names = ["bath" + str(i_bath) for i_bath in range(n_bath_so)]
         gf_struct_full = {block: list(inner_names) + bath_names for block, inner_names in self.gf_struct.items()}
         g0_full = make_block_gf(GfImFreq, gf_struct_full, self.beta, self.n_iw)
         g0_full << iOmega_n
