@@ -81,7 +81,6 @@ def test_atom(tmp_path, monkeypatch):
 def test_anderson_model(tmp_path, monkeypatch, dim_full_diag):
     monkeypatch.chdir(tmp_path)
     U = 2.0
-    np.random.seed(0)   # the bath fitting starts from random numbers
     sol = _make_solver(U=U, eps=-0.8, hyb=[0.6, 0.4], eps_bath=[-0.7, 0.9])
     sol.solve(None, "", _params(n_bath=2, dim_full_diag=dim_full_diag, n_eigen=30, weight_threshold=1e-12,
                                 check_n_eigen=False))
@@ -120,7 +119,6 @@ def _dense_gf_matrix(h0, U, z):
 def test_spin_orbit(tmp_path, monkeypatch, n_bath):
     # single block 'ud' with a complex spin-off-diagonal level
     monkeypatch.chdir(tmp_path)
-    np.random.seed(0)
     U, n_iw = 2.0, 1000
     level = np.array([[-0.8, 0.2 - 0.3j], [0.2 + 0.3j, -0.6]])
     iw = 1j * (2 * np.arange(-n_iw, n_iw) + 1) * np.pi / BETA
@@ -151,7 +149,6 @@ def test_spin_orbit(tmp_path, monkeypatch, n_bath):
 
 def test_spin_polarized(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    np.random.seed(0)
     U, n_iw = 2.0, 1000
     gf_struct = {'up': [0], 'down': [0]}
     iw = 1j * (2 * np.arange(-n_iw, n_iw) + 1) * np.pi / BETA
@@ -173,7 +170,6 @@ def test_spin_polarized(tmp_path, monkeypatch):
 @pytest.mark.parametrize("ncv_omega, converged", [(5, False), (500, True)])
 def test_warning_for_lanczos_steps(tmp_path, monkeypatch, capsys, ncv_omega, converged):
     monkeypatch.chdir(tmp_path)
-    np.random.seed(0)
     sol = _make_solver(U=2.0, eps=-0.8, hyb=[0.6, 0.4, 0.5], eps_bath=[-0.7, 0.9, 0.1])
     sol.solve(None, "", _params(n_bath=3, dim_full_diag=1, n_eigen=20, check_n_eigen=False, ncv_omega=ncv_omega))
     assert ("WARNING: The real-frequency Green's function is not converged. Increase ncv_omega{int}" in capsys.readouterr().out) != converged

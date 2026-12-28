@@ -103,7 +103,7 @@ class ScipySolver(SolverBase):
         n_bath = params_kw.get('n_bath', 0)  # 0 for Hubbard-I approximation
         ph_symmetric = params_kw.get('ph_symmetric', False)
         fit_params = {}
-        for key in ['fit_gtol',]:
+        for key in ['fit_gtol', 'fit_seed', 'n_fit']:
             if key in params_kw:
                 fit_params[key] = params_kw[key]
 

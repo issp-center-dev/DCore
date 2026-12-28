@@ -241,7 +241,7 @@ def _ph_symmetrize(eps):
 
 
 
-def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_params):
+def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, fit_seed=0, **fit_params):
     """
     Fit Delta(iw) using scipy
 
@@ -254,6 +254,7 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
     beta: [float] 1/T
     n_bath: [int] number of bath
     n_fit: [int] number of repetition of fitting
+    fit_seed: [int] seed of the random numbers for the initial values
     ph_symmetric: [bool] particle-hole symmetric
     **fit_params: [dict] optional parameters to the fitting function
 
@@ -269,6 +270,8 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
     n_w = delta_iw.shape[0]
     n_orb = delta_iw.shape[1]
     assert delta_iw.shape[2] == n_orb
+    if n_fit < 1:
+        raise ValueError(f"n_fit must be positive: {n_fit}")
 
     # fermionic Matsubara freqs
     freqs = numpy.array([1j * (2*i+1) * math.pi / beta for i in range(n_w)])
@@ -303,11 +306,13 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
         return numpy.square(numpy.linalg.norm(delta_iw - delta_fit))
 
     # Determine eps and V which minimize the distance between delta_iw and delta_fit
+    # The initial values depend only on fit_seed, so that the result is reproducible
+    rng = numpy.random.RandomState(fit_seed)
     dis_min = 1.0e+10
     result_best = numpy.zeros(n_bath + n_part * n_orb * n_bath, dtype=float)
     for l in range(n_fit):
         # initial guess, random values in the range [-1:1]
-        x0 = 2 * numpy.random.rand(result_best.size) - 1
+        x0 = 2 * rng.rand(result_best.size) - 1
 
         # fitting
         result = optimize.fmin_bfgs(distance, x0, **fit_params)
@@ -323,7 +328,7 @@ def fit_delta_iw(delta_iw, beta, n_bath, n_fit, ph_symmetric, verbose, **fit_par
     return unpack(result_best)
 
 
-def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False, n_fit=5, fit_gtol=1e-5, verbose=False):
+def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False, n_fit=5, fit_gtol=1e-5, verbose=False, fit_seed=0):
     """
     Determine bath parameters by fitting Delta(iw)
 
@@ -336,6 +341,7 @@ def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False,
     ph_symmetric: [bool] particle-hole symmetric
     n_fit: [int] number of repetition of fitting. The best fit result will be taken.
     fit_gtol: [float] A fitting parameter: Gradient norm must be less than gtol before successful termination.
+    fit_seed: [int] seed of the random numbers for the initial values of the fitting
 
     Returns
     -------
@@ -363,6 +369,8 @@ def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False,
     print("\nDetermine bath parameters by fitting Delta(iw)")
     for key, val in list(fit_params.items()):
         print("  {} : {}".format(key, val))
+    print("  n_fit : {}".format(n_fit))
+    print("  fit_seed : {}".format(fit_seed))
 
     # bath parameters for each block
     eps_list = []
@@ -376,7 +384,7 @@ def extract_bath_params(delta_iw, beta, block_names, n_bath, ph_symmetric=False,
         assert delta_iw[b].data.shape[1] == delta_iw[b].data.shape[2] == n_orb
 
         # use only positive Matsubara freq
-        eps, hyb = fit_delta_iw(delta_iw[b].data[n_w//2:n_w, :, :], beta, n_bath, n_fit, ph_symmetric, verbose, **fit_params)
+        eps, hyb = fit_delta_iw(delta_iw[b].data[n_w//2:n_w, :, :], beta, n_bath, n_fit, ph_symmetric, verbose, fit_seed, **fit_params)
         assert eps.shape == (n_bath,)
         assert hyb.shape == (n_orb, n_bath)
         eps_list.append(eps)

@@ -435,7 +435,6 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     beta = 5.0
     sol = _make_solver(U=2.0, n_bath=n_bath, beta=beta)
     params = {'n_bath': n_bath, 'fit_gtol': 1e-8}
-    np.random.seed(0)   # the bath fitting starts from random numbers
     X, chi = sol.calc_Xloc_ph(None, "", nwf, nwb, params)
 
     h0_full = np.load("h0.in.npy").real
@@ -449,21 +448,17 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
         assert np.abs(chi[k] - chi_ref[k]).max() < 1e-9
 
     # only chi_loc
-    np.random.seed(0)   # the bath fitting starts from random numbers
     X2, chi2 = sol.calc_Xloc_ph(None, "", nwf, nwb, dict(params, only_chiloc=True))
     assert X2 is None
-    h0_2 = np.load("h0.in.npy").real
-    if np.allclose(h0_2, h0_full):   # bath fitting may differ slightly between runs
-        for k in keys:
-            assert np.abs(chi2[k] - chi_ref[k]).max() < 1e-9
+    np.testing.assert_allclose(np.load("h0.in.npy").real, h0_full)   # the bath fitting is reproducible
+    for k in keys:
+        assert np.abs(chi2[k] - chi_ref[k]).max() < 1e-9
 
     # old calling convention (only_chiloc as the 6th positional argument)
-    np.random.seed(0)   # the bath fitting starts from random numbers
     X4, chi4 = sol.calc_Xloc_ph(None, "", nwf, nwb, params, True)
     assert X4 is None and set(chi4) == set(keys)
 
     # chi_loc not requested ([bse] save_chiloc = False)
-    np.random.seed(0)   # the bath fitting starts from random numbers
     X3, chi3 = sol.calc_Xloc_ph(None, "", nwf, nwb, dict(params, save_chiloc='False'))
     assert chi3 is None and set(X3) == set(keys)
 
@@ -472,7 +467,6 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     wb = 2 * rng.integers(0, nwb, size=20)
     wf1 = 2 * rng.integers(-nwf, nwf, size=20) + 1
     wf2 = 2 * rng.integers(-nwf, nwf, size=20) + 1
-    np.random.seed(0)   # the bath fitting starts from random numbers
     Xs, chis = sol.calc_Xloc_ph_sparse(None, "", (wf1, wf2, wb), nwb, params)
     h0_3 = np.load("h0.in.npy").real
     s3 = _solve(h0_3, umat, beta)
@@ -483,13 +477,11 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
 
     # the same points in the form of dcore_bse: rows (wb, wf1, wf2) in Matsubara indices
     freqs_bse = np.array([wb // 2, wf1 // 2, wf2 // 2]).T
-    np.random.seed(0)   # the bath fitting starts from random numbers
     Xb, chib = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb, dict(params, save_chiloc='False'))
     assert chib is None
-    if np.allclose(np.load("h0.in.npy").real, h0_3):   # bath fitting may differ slightly between runs
-        for k in keys:
-            assert np.abs(Xb[k] - Xs_ref[k]).max() < 1e-9
-    np.random.seed(0)   # the bath fitting starts from random numbers
+    np.testing.assert_allclose(np.load("h0.in.npy").real, h0_3)
+    for k in keys:
+        assert np.abs(Xb[k] - Xs_ref[k]).max() < 1e-9
     Xn, chin = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb,
                                        dict(params, only_chiloc=True, save_chiloc='False'))
     assert Xn is None and set(chin) == set(keys)
