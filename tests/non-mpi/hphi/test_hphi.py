@@ -29,9 +29,6 @@ def test_hphi(request):
 
     input_ini = "hphi.ini"
 
-    # The initial guess of the bath fitting is drawn from numpy.random.
-    numpy.random.seed(0)
-
     dcore_pre(input_ini)
     dcore(input_ini)
 

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from dcore._dispatcher import GfImFreq
-from dcore.impurity_solvers import hphi, hphi_spectrum, pomerol
+from dcore.impurity_solvers import hphi, hphi_spectrum, pomerol, scipy_sparse
 from dcore.tools import make_block_gf
 
 BETA = 5.0
@@ -74,7 +74,6 @@ def test_noninteracting(tmp_path, monkeypatch, solver, run, n_orb, n_bath, spin_
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("DCORE_HPHI_BRAKET", raising=False)
     monkeypatch.delenv("DCORE_HPHI_CANONICAL_SECTORS", raising=False)
-    np.random.seed(0)   # the bath fitting starts from random numbers
     n = 2 * n_orb
     level = np.diag(-0.8 + 0.3 * np.arange(n)).astype(complex)
     if spin_orbit:
@@ -112,7 +111,6 @@ def test_hphi_sectors_include_bath(tmp_path, monkeypatch, n_orb, n_bath):
     """The electron number of a sector (DCORE_HPHI_BRAKET=1) refers to all the sites including the bath."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DCORE_HPHI_BRAKET", "1")
-    np.random.seed(0)
     n = 2 * n_orb
     gf_struct = {'ud': list(range(n))}
     sol = hphi.HPhiSolver(BETA, gf_struct, np.zeros((n,) * 4), N_IW)
@@ -137,3 +135,28 @@ def test_hphi_sectors_include_bath(tmp_path, monkeypatch, n_orb, n_bath):
         # threshold 0: the eigenenergies above are not real, so do not select the sectors by them
         sol.solve(None, "mpirun -np 1", {"exec_path": sys.executable, "n_bath": n_bath,
                                          "canonical_sector_weight_threshold": 0.0})
+
+
+@pytest.mark.parametrize("module, solver", [(pomerol, pomerol.PomerolSolver), (hphi, hphi.HPhiSolver),
+                                            (scipy_sparse, scipy_sparse.ScipySolver)])
+def test_fit_parameters(tmp_path, monkeypatch, module, solver):
+    """The parameters of the bath fitting in the input file are passed to the fitting"""
+    class Stop(Exception):
+        pass
+
+    def extract(*_args, **kwargs):
+        assert {key: kwargs[key] for key in expected} == expected
+        raise Stop
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(module, "extract_bath_params", extract)
+    monkeypatch.setattr(pomerol, "check_version", lambda *_args: None)
+    expected = {"fit_gtol": 1e-7, "fit_seed": 3, "n_fit": 20}
+    gf_struct = {'up': [0], 'down': [0]}
+    sol = solver(BETA, gf_struct, np.zeros((2,) * 4), N_IW)
+    G0 = make_block_gf(GfImFreq, gf_struct, BETA, N_IW)
+    for _, g in G0:
+        g.data[...] = 1 / (IW[:, None, None] - 0.36 / (IW[:, None, None] - 0.5))
+    sol.set_G0_iw(G0)
+    with pytest.raises(Stop):
+        sol.solve(None, "mpirun -np 1", {"exec_path": sys.executable, "n_bath": 1, **expected})

@@ -451,7 +451,7 @@ class HPhiSolver(SolverBase):
         exct_weight_threshold = params_kw.get('exct_weight_threshold', 1e-3)
 
         fit_params = {}
-        for key in ['fit_gtol',]:
+        for key in ['fit_gtol', 'fit_seed', 'n_fit']:
             if key in params_kw:
                 fit_params[key] = params_kw[key]
 
