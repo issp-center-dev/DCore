@@ -109,7 +109,7 @@ def dcore_anacont(inifile, np=1):
                 plt.xlim(omega_min, omega_max)
                 plt.xlabel(r"$\omega$")
                 plt.legend()
-                plt.title(rf"$\Sigma_{{{iorb}{jorb}}}( \omega )$ of shell {idata}")
+                plt.title(rf"$\Sigma_{{{iorb}{jorb}}}( \omega )$ of data{idata}")
                 plt.tight_layout()
                 if params["post.anacont"]["save_result"]:
                     file_result = os.path.join(
