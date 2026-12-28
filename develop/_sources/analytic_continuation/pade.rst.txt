@@ -21,8 +21,8 @@ The common parameters of ``dcore_anacont`` is specified in the ``[post.anacont]`
 ``omega_min``, ``omega_max``, and ``Nomega`` specify the frequency range and the number of frequency points for the output;
 the frequency points are linearly spaced between ``omega_min`` and ``omega_max``.
 ``show_result`` specifies whether the obtained self-energies :math:`\mathrm{Re}\Sigma_{ij}(\omega)` and :math:`\mathrm{Im}\Sigma_{ij}(\omega)` are displayed on the screen by using Matplotlib.
-``save_result`` specifies whether the plots of the obtained self-energies are saved in the ``work/post`` directory as ``sigma_w_{ish}_{iorb}_{jorb}.png``,
-where ``ish`` is the shell index, and ``iorb`` and ``jorb`` are the orbital indices.
+``save_result`` specifies whether the plots of the obtained self-energies are saved in the ``work/post`` directory as ``sigma_w_{idata}_{iorb}_{jorb}.png``,
+where ``idata`` is the index of the block, which counts the spin blocks of all the inequivalent shells (see "data#" in :doc:`external_code`), and ``iorb`` and ``jorb`` are the orbital indices.
 The output directory ``work/post`` can be changed by the parameter ``dir_work`` in the ``[post]`` block.
 
 

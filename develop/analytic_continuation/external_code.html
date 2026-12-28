@@ -76,20 +76,23 @@ from the Matsubara frequency self-energy stored in <code class="docutils literal
 </tr>
 <tr class="row-even"><td><p>data#</p></td>
 <td><p>array of complex</p></td>
-<td><p>Self-energy of #-th inequivalent shell</p></td>
+<td><p>Self-energy of the #-th block</p></td>
 </tr>
 <tr class="row-odd"><td><p>hartree_fock#</p></td>
 <td><p>array of complex</p></td>
-<td><p>Hartree-Fock term of #-th inequivalent shell</p></td>
+<td><p>Hartree-Fock term of the #-th block</p></td>
 </tr>
 </tbody>
 </table>
-<p>Here, “#” is 0, 1, 2, … .</p>
-<p>“data#” is a <span class="math notranslate nohighlight">\(N_{i\omega} \times N_\text{orb} \times N_\text{orb}\)</span> array, where <span class="math notranslate nohighlight">\(N_{i\omega}\)</span> is the number of Matsubara frequencies, and <span class="math notranslate nohighlight">\(N_\text{orb}\)</span> is the number of orbitals.</p>
-<p>“hartree_fock#” is a Hartree-Fock term of “#”-th inequivalent shell, <span class="math notranslate nohighlight">\(H^\text{f}\)</span>.</p>
+<p>Here, “#” is 0, 1, 2, … , which counts the spin blocks of all the inequivalent shells.
+The spin blocks of the 0-th inequivalent shell come first, followed by those of the 1st inequivalent shell, and so on.
+Without the spin-orbit interaction, each shell has two blocks, up and down: “data0” and “data1” are the up and down spins of the 0-th shell, and “data2” and “data3” are those of the 1st shell.
+With the spin-orbit interaction (<code class="docutils literal notranslate"><span class="pre">spin_orbit</span> <span class="pre">=</span> <span class="pre">True</span></code>), each shell has one block, which includes both spins: “data0” is the 0-th shell, and “data1” is the 1st shell.</p>
+<p>“data#” is a <span class="math notranslate nohighlight">\(N_{i\omega} \times N_\text{orb} \times N_\text{orb}\)</span> array, where <span class="math notranslate nohighlight">\(N_{i\omega}\)</span> is the number of Matsubara frequencies, and <span class="math notranslate nohighlight">\(N_\text{orb}\)</span> is the number of orbitals (including the spin with the spin-orbit interaction).</p>
+<p>“hartree_fock#” is a Hartree-Fock term of the “#”-th block, <span class="math notranslate nohighlight">\(H^\text{f}\)</span>.</p>
 <div class="math notranslate nohighlight">
-\[H^\text{f}_{ik} = \sum_{jl} U_{ijkl} \left\langle c^\dagger_j c_l \right\rangle\]</div>
-<p>The data format is a <span class="math notranslate nohighlight">\(N_\text{orb} \times N_\text{orb}\)</span> array, where <span class="math notranslate nohighlight">\(N_\text{orb}\)</span> is the number of orbitals.</p>
+\[H^\text{f}_{ik} = \sum_{jl} \left( U_{ijkl} - U_{ijlk} \right) \left\langle c^\dagger_j c_l \right\rangle\]</div>
+<p>The data format is a <span class="math notranslate nohighlight">\(N_\text{orb} \times N_\text{orb}\)</span> array.</p>
 </section>
 <section id="output-file-post-sigma-w-npz">
 <h2>Output file: <code class="docutils literal notranslate"><span class="pre">post/sigma_w.npz</span></code><a class="headerlink" href="#output-file-post-sigma-w-npz" title="Link to this heading">¶</a></h2>
@@ -113,12 +116,12 @@ from the Matsubara frequency self-energy stored in <code class="docutils literal
 </tr>
 <tr class="row-odd"><td><p>data#</p></td>
 <td><p>array of complex</p></td>
-<td><p>Self-energy of #-th inequivalent shell</p></td>
+<td><p>Self-energy of the #-th block</p></td>
 </tr>
 </tbody>
 </table>
-<p>Here, “#” is 0, 1, 2, … .</p>
-<p>“data#” is a <span class="math notranslate nohighlight">\(N_{\omega} \times N_\text{orb} \times N_\text{orb}\)</span> array, where <span class="math notranslate nohighlight">\(N_{\omega}\)</span> is the number of frequencies, and <span class="math notranslate nohighlight">\(N_\text{orb}\)</span> is the number of orbitals.</p>
+<p>Here, “#” is 0, 1, 2, … in the same order as in <code class="docutils literal notranslate"><span class="pre">seedname_sigma_iw.npz</span></code>.</p>
+<p>“data#” is a <span class="math notranslate nohighlight">\(N_{\omega} \times N_\text{orb} \times N_\text{orb}\)</span> array, where <span class="math notranslate nohighlight">\(N_{\omega}\)</span> is the number of frequencies, and <span class="math notranslate nohighlight">\(N_\text{orb}\)</span> is the number of orbitals (including the spin with the spin-orbit interaction).</p>
 </section>
 </section>
 

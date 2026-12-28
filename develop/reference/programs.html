@@ -155,6 +155,7 @@ The self-energy of Matsubara frequencies is stored in the NumPy binary file <em>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>$<span class="w"> </span>dcore_anacont<span class="w"> </span>input.ini
 </pre></div>
 </div>
+<p>If the impurity solver is used to compute the self-energy on the real axis (see <a class="reference internal" href="../analytic_continuation/impurity_solver.html"><span class="doc">Real-frequency self-energy from the impurity solver</span></a>), the number of MPI processes can be specified by the <code class="docutils literal notranslate"><span class="pre">--np</span></code> option.</p>
 <p>The obtained self-energy on the real axis is stored in the NumPy binary file sigma_w.npz in the <code class="docutils literal notranslate"><span class="pre">post</span></code> directory; the name of the directory can be changed by the parameter <code class="docutils literal notranslate"><span class="pre">dir_post</span></code> in the <code class="docutils literal notranslate"><span class="pre">[post]</span></code> block.</p>
 </section>
 <section id="spectral-functions-dcore-spectrum">
