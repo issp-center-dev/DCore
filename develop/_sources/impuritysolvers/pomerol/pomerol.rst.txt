@@ -47,7 +47,10 @@ For ``n_bath>0``, hybridization function Delta(iw) is fitted by
 
 .. math::
 
-    \Delta^{n_\mathrm{bath}}_{o_1 o_2}(i\omega) = \sum_{l=1}^{n_\mathrm{bath}} \frac{V_{o_1 l} V_{l o_2}}{i\omega - \epsilon_l}
+    \Delta^{n_\mathrm{bath}}_{o_1 o_2}(i\omega) = \sum_{l=1}^{n_\mathrm{bath}} \frac{V_{o_1 l} V^*_{o_2 l}}{i\omega - \epsilon_l}
+
+The hybridization parameters :math:`V_{ol}` are real if :math:`\Delta_{o_1 o_2}=\Delta_{o_2 o_1}`, and complex otherwise (e.g., with the spin-orbit interaction).
+Complex parameters require the pomerol library compiled with the cmake option ``-DPOMEROL_COMPLEX_MATRIX_ELEMENTS=ON`` (see README of ``pomerol2dcore``).
 
 Then, the finite-size system consisting of the impurity site and ``n_bath`` bath sites are solve by ED method.
 The size of the Hilbert space increases exponentially according to :math:`2^{n_\textrm{spn-orb}}` where :math:`n_\textrm{spn-orb}=2*n_\mathrm{orb} + 2*n_\mathrm{bath}`.

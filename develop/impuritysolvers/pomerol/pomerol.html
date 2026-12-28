@@ -77,7 +77,9 @@
 <p>The default value of <code class="docutils literal notranslate"><span class="pre">n_bath</span></code> is 0, namely, no bath site is taken into account (Hubbard-I approximation).
 For <code class="docutils literal notranslate"><span class="pre">n_bath&gt;0</span></code>, hybridization function Delta(iw) is fitted by</p>
 <div class="math notranslate nohighlight">
-\[\Delta^{n_\mathrm{bath}}_{o_1 o_2}(i\omega) = \sum_{l=1}^{n_\mathrm{bath}} \frac{V_{o_1 l} V_{l o_2}}{i\omega - \epsilon_l}\]</div>
+\[\Delta^{n_\mathrm{bath}}_{o_1 o_2}(i\omega) = \sum_{l=1}^{n_\mathrm{bath}} \frac{V_{o_1 l} V^*_{o_2 l}}{i\omega - \epsilon_l}\]</div>
+<p>The hybridization parameters <span class="math notranslate nohighlight">\(V_{ol}\)</span> are real if <span class="math notranslate nohighlight">\(\Delta_{o_1 o_2}=\Delta_{o_2 o_1}\)</span>, and complex otherwise (e.g., with the spin-orbit interaction).
+Complex parameters require the pomerol library compiled with the cmake option <code class="docutils literal notranslate"><span class="pre">-DPOMEROL_COMPLEX_MATRIX_ELEMENTS=ON</span></code> (see README of <code class="docutils literal notranslate"><span class="pre">pomerol2dcore</span></code>).</p>
 <p>Then, the finite-size system consisting of the impurity site and <code class="docutils literal notranslate"><span class="pre">n_bath</span></code> bath sites are solve by ED method.
 The size of the Hilbert space increases exponentially according to <span class="math notranslate nohighlight">\(2^{n_\textrm{spn-orb}}\)</span> where <span class="math notranslate nohighlight">\(n_\textrm{spn-orb}=2*n_\mathrm{orb} + 2*n_\mathrm{bath}\)</span>.
 Because of storage limitation, <span class="math notranslate nohighlight">\(n_\textrm{spn-orb} \simeq 16\)</span> is the limits in this solver.</p>

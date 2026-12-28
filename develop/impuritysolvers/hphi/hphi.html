@@ -236,21 +236,13 @@ including the non-zero cross-spin blocks. This route is cross-validated against
 the independent <code class="docutils literal notranslate"><span class="pre">scipy/sparse</span></code> ED solver; the regression test asserts
 agreement below <span class="math notranslate nohighlight">\(5\times10^{-3}\)</span> on a spin-flip crystal-field model. For a
 spin-orbit impurity, set <code class="docutils literal notranslate"><span class="pre">DCORE_HPHI_BRAKET=1</span></code>.</p>
-<div class="admonition warning">
-<p class="admonition-title">Warning</p>
-<p>The particle-number-only route cannot run the empty (<span class="math notranslate nohighlight">\(N_e = 0\)</span>) and
-full (<span class="math notranslate nohighlight">\(N_e = 2\,n_\text{site}\)</span>, where
-<span class="math notranslate nohighlight">\(n_\text{site} = n_\text{orb} + n_\text{bath}\)</span>) boundary sectors as
-thermally occupied initial sectors, so the thermal trace omits the
-contributions whose initial state lies in those two sectors. (Retained
-sectors still reach the boundary excited spaces via their <span class="math notranslate nohighlight">\(N_e \pm 1\)</span>
-transitions.) The result
-is therefore exact only when the near-empty and near-full sectors are
-thermally negligible at the target temperature; <code class="docutils literal notranslate"><span class="pre">DCore</span></code> prints a warning
-when it skips a boundary sector. This is generally safe for a partially
-filled correlated impurity but can bias very small or nearly-empty/-full
-models.</p>
-</div>
+<p><code class="docutils literal notranslate"><span class="pre">HPhi</span></code> cannot run the empty (<span class="math notranslate nohighlight">\(N_e = 0\)</span>) and full
+(<span class="math notranslate nohighlight">\(N_e = 2\,n_\text{site}\)</span>, where
+<span class="math notranslate nohighlight">\(n_\text{site} = n_\text{orb} + n_\text{bath}\)</span>) sectors in this route.
+Each of them is a single state, and its Green’s function is a one-body problem,
+so <code class="docutils literal notranslate"><span class="pre">DCore</span></code> computes these two contributions itself. The thermal average is
+therefore correct also for nearly empty and nearly full impurities, provided that
+<code class="docutils literal notranslate"><span class="pre">exct</span></code> is large enough to cover the thermally occupied states of the other sectors.</p>
 <div class="admonition tip">
 <p class="admonition-title">Tip</p>
 <p>For a large speedup on a recent <code class="docutils literal notranslate"><span class="pre">HPhi</span></code> build, set <code class="docutils literal notranslate"><span class="pre">DCORE_HPHI_BRAKET=1</span></code>
