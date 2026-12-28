@@ -69,6 +69,8 @@
 <span class="n">name</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">/</span><span class="n">sparse</span>
 <span class="n">n_bath</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">0</span>
 <span class="c1"># fit_gtol{float} = 1e-5</span>
+<span class="c1"># n_fit{int} = 5</span>
+<span class="c1"># fit_seed{int} = 0</span>
 <span class="c1"># dim_full_diag{int} = 10000</span>
 <span class="c1"># particle_numbers{str} = [1,2,3]</span>
 <span class="c1"># weight_threshold{float} = 1e-6</span>
@@ -102,6 +104,16 @@
 <td><p>float</p></td>
 <td><p>1e-5</p></td>
 <td><p>Tolerance for the fitting of the hybridization function. See <a class="reference internal" href="../pomerol/pomerol.html"><span class="doc">Pomerol solver</span></a> for details.</p></td>
+</tr>
+<tr class="row-even"><td><p>n_fit</p></td>
+<td><p>int</p></td>
+<td><p>5</p></td>
+<td><p>Number of random initial values for the fitting of the hybridization function. The best result is taken.</p></td>
+</tr>
+<tr class="row-odd"><td><p>fit_seed</p></td>
+<td><p>int</p></td>
+<td><p>0</p></td>
+<td><p>Seed of the random numbers for the initial values of the fitting. If the self-energy changes with <code class="docutils literal notranslate"><span class="pre">fit_seed</span></code>, increase <code class="docutils literal notranslate"><span class="pre">n_fit</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p>dim_full_diag</p></td>
 <td><p>int</p></td>

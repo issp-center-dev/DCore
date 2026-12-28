@@ -48,6 +48,8 @@ Optional parameters:
     exct{int} = 1          # number of low-lying eigenstates used for the
                            # finite-temperature Green's function
     fit_gtol{float} = 1e-5 # tolerance of the bath-hybridization fitting
+    n_fit{int} = 5         # number of initial values of the fitting (the best result is taken)
+    fit_seed{int} = 0      # seed of the random numbers for the initial values
     exct_weight_threshold{float} = 1e-3   # threshold for the "exct too small" warning
     n_procs_per_hphi{int} = 1             # MPI ranks per HPhi run in the Gf step
     omp_num_threads{int} = 1              # OpenMP threads of each HPhi process (default: see below)
@@ -59,6 +61,10 @@ Notes
   hybridization function. Larger ``n_bath`` improves the approximation but
   enlarges the many-body Hilbert space, whose dimension grows exponentially
   with the total number of sites ``n_orb + n_bath``.
+
+- The bath parameters are determined by fitting the hybridization function from
+  ``n_fit`` random initial values, which depend only on ``fit_seed``. If the
+  self-energy changes with ``fit_seed``, increase ``n_fit``.
 
 - ``exct`` sets how many low-lying eigenstates are included in the
   finite-temperature average. It should be large enough that the Boltzmann

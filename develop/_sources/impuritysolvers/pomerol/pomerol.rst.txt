@@ -41,6 +41,8 @@ Optional parameters:
 
     n_bath{int} = 3  # 0 for default
     fit_gtol{float} = 1e-6  # 1e-5 for default
+    n_fit{int} = 20  # 5 for default
+    fit_seed{int} = 1  # 0 for default
 
 The default value of ``n_bath`` is 0, namely, no bath site is taken into account (Hubbard-I approximation).
 For ``n_bath>0``, hybridization function Delta(iw) is fitted by
@@ -51,6 +53,12 @@ For ``n_bath>0``, hybridization function Delta(iw) is fitted by
 
 The hybridization parameters :math:`V_{ol}` are real if :math:`\Delta_{o_1 o_2}=\Delta_{o_2 o_1}`, and complex otherwise (e.g., with the spin-orbit interaction).
 Complex parameters require the pomerol library compiled with the cmake option ``-DPOMEROL_COMPLEX_MATRIX_ELEMENTS=ON`` (see README of ``pomerol2dcore``).
+
+The fitting starts from random initial values and may end in a local minimum.
+It is therefore repeated ``n_fit`` times from different initial values, and the best result is taken.
+The initial values are determined only by ``fit_seed`` (not by the state of ``numpy.random``), so that repeating the same calculation gives the same bath parameters.
+If the self-energy changes with ``fit_seed``, increase ``n_fit``.
+Note that the order of the bath levels and the signs of :math:`V_{ol}` may change without affecting the self-energy.
 
 Then, the finite-size system consisting of the impurity site and ``n_bath`` bath sites are solve by ED method.
 The size of the Hilbert space increases exponentially according to :math:`2^{n_\textrm{spn-orb}}` where :math:`n_\textrm{spn-orb}=2*n_\mathrm{orb} + 2*n_\mathrm{bath}`.

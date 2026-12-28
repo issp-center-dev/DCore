@@ -38,6 +38,8 @@ Parameters for this solver are as follows:
     name = scipy/sparse
     n_bath{int} = 0
     # fit_gtol{float} = 1e-5
+    # n_fit{int} = 5
+    # fit_seed{int} = 0
     # dim_full_diag{int} = 10000
     # particle_numbers{str} = [1,2,3]
     # weight_threshold{float} = 1e-6
@@ -59,6 +61,8 @@ The table below shows the detailed description of the parameters.
 
     "n_bath", "int", "0", "Number of bath sites. See :doc:`Pomerol solver<../pomerol/pomerol>` for details."
     "fit_gtol", "float", "1e-5", "Tolerance for the fitting of the hybridization function. See :doc:`Pomerol solver<../pomerol/pomerol>` for details."
+    "n_fit", "int", "5", "Number of random initial values for the fitting of the hybridization function. The best result is taken."
+    "fit_seed", "int", "0", "Seed of the random numbers for the initial values of the fitting. If the self-energy changes with ``fit_seed``, increase ``n_fit``."
     "dim_full_diag", "int", "10000", "Maximum dimension of the matrix to be diagonalized by full diagonalization method. If the matrix is larger than this value, it will be treated by sparse solver."
     "particle_numbers", "str", "auto", "Particle numbers to be considered. Allowed inputs are 'auto', 'all', or '[1,2,3]' etc. By default ('auto'), a minimal set of particle numbers is evaluated by prescreening calculations. If the set is known in advance, one can specify it in a list format, e.g., [1,2,3]. All particle numbers are considered if 'all' is chosen. Note that all states necessary to the Green's function calculation, namely, thermally occupied N-particle states and N±1 states, should be included."
     "weight_threshold", "float", "1e-6", "Threshold for the Boltzmann factor. States with Boltzmann factor smaller than this value are ignored in the Green's function calculation."

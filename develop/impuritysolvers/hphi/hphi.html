@@ -80,6 +80,8 @@ the <code class="docutils literal notranslate"><span class="pre">exec_path</span
 <span class="n">exct</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">1</span>          <span class="c1"># number of low-lying eigenstates used for the</span>
                        <span class="c1"># finite-temperature Green's function</span>
 <span class="n">fit_gtol</span><span class="p">{</span><span class="nb">float</span><span class="p">}</span> <span class="o">=</span> <span class="mf">1e-5</span> <span class="c1"># tolerance of the bath-hybridization fitting</span>
+<span class="n">n_fit</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">5</span>         <span class="c1"># number of initial values of the fitting (the best result is taken)</span>
+<span class="n">fit_seed</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">0</span>      <span class="c1"># seed of the random numbers for the initial values</span>
 <span class="n">exct_weight_threshold</span><span class="p">{</span><span class="nb">float</span><span class="p">}</span> <span class="o">=</span> <span class="mf">1e-3</span>   <span class="c1"># threshold for the "exct too small" warning</span>
 <span class="n">n_procs_per_hphi</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">1</span>             <span class="c1"># MPI ranks per HPhi run in the Gf step</span>
 <span class="n">omp_num_threads</span><span class="p">{</span><span class="nb">int</span><span class="p">}</span> <span class="o">=</span> <span class="mi">1</span>              <span class="c1"># OpenMP threads of each HPhi process (default: see below)</span>
@@ -93,6 +95,9 @@ the <code class="docutils literal notranslate"><span class="pre">exec_path</span
 hybridization function. Larger <code class="docutils literal notranslate"><span class="pre">n_bath</span></code> improves the approximation but
 enlarges the many-body Hilbert space, whose dimension grows exponentially
 with the total number of sites <code class="docutils literal notranslate"><span class="pre">n_orb</span> <span class="pre">+</span> <span class="pre">n_bath</span></code>.</p></li>
+<li><p>The bath parameters are determined by fitting the hybridization function from
+<code class="docutils literal notranslate"><span class="pre">n_fit</span></code> random initial values, which depend only on <code class="docutils literal notranslate"><span class="pre">fit_seed</span></code>. If the
+self-energy changes with <code class="docutils literal notranslate"><span class="pre">fit_seed</span></code>, increase <code class="docutils literal notranslate"><span class="pre">n_fit</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">exct</span></code> sets how many low-lying eigenstates are included in the
 finite-temperature average. It should be large enough that the Boltzmann
 weight of the highest computed state is negligible at the target temperature.
