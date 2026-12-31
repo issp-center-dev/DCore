@@ -53,7 +53,9 @@ def test_chiloc_runs_use_eigen_layout(monkeypatch, mpirun, params, launcher, n_t
 
 @pytest.mark.parametrize("window", [0.0, -0.1, float("nan"), float("inf")])
 def test_chiloc_window_validation(monkeypatch, window):
-    monkeypatch.setattr(HPhiSolver, "solve", lambda self, rot, mpirun_command, params_kw: None)
+    def solve(self, rot, mpirun_command, params_kw):
+        raise AssertionError("chiloc_window must be checked before solve()")
+    monkeypatch.setattr(HPhiSolver, "solve", solve)
     gf_struct = {'up': [0], 'down': [0]}
     sol = HPhiSolver(10.0, gf_struct, numpy.zeros((2,) * 4), 10)
     p = dict(exec_path='true', n_bath=1, exct=4, only_chiloc=True, chiloc_window=window)

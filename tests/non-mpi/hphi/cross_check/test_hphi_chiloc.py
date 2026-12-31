@@ -93,18 +93,21 @@ def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb):
     return out
 
 
-@pytest.mark.parametrize("n_orb, n_bath, U, Up, J, hop_im, num_wb, window, mpi", [
-    (1, 1, 2.0, 0.0, 0.0, 0.0, 1, 0.1, False),   # static only (num_wb = 1, the default)
-    (1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, False),
-    (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 0.1, False),   # complex inter-orbital hopping
-    (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 1.0, False),   # wider window: more pairs treated exactly
-    pytest.param(1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, True,
+@pytest.mark.parametrize("n_orb, n_bath, U, Up, J, hop_im, num_wb, window, beta, exct, mpi", [
+    (1, 1, 2.0, 0.0, 0.0, 0.0, 1, 0.1, 5.0, None, False),   # static only (num_wb = 1, the default)
+    (1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, 5.0, None, False),
+    (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 0.1, 5.0, None, False),   # complex inter-orbital hopping
+    (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 1.0, 5.0, None, False),   # wider window: more pairs treated exactly
+    # low temperature, 10 of 64 eigenstates (complete multiplets; next state at E - E0 = 1.0):
+    # the truncation error is of the order exp(-beta (E_10 - E_0))
+    (1, 2, 2.0, 0.0, 0.0, 0.0, 3, 0.05, 20.0, 10, False),
+    pytest.param(1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, 5.0, None, True,
                  marks=pytest.mark.skipif(not MPIRUN, reason="needs DCORE_HPHI_PAIR_MPIRUN")),
 ])
-def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, window, mpi):
+def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, window, beta, exct, mpi):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DCORE_HPHI_INTERNAL_LOOP", "1")
-    beta, n_iw = 5.0, 200
+    n_iw = 200
     f = lambda o, s: o + n_orb * s
     u_mat = numpy.zeros((2 * n_orb,) * 4)
     for a, b in product(range(n_orb), repeat=2):
@@ -120,6 +123,8 @@ def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, 
     gf_struct = {'up': list(range(n_orb)), 'down': list(range(n_orb))}
     iw = 1j * (2 * numpy.arange(-n_iw, n_iw) + 1) * numpy.pi / beta
     h = numpy.array([[-0.8, 0.3 + 1j * hop_im], [0.3 - 1j * hop_im, -1.2]])[:n_orb, :n_orb]
+    if n_bath == 2:
+        h = numpy.array([[-1.0]])
     G0 = make_block_gf(GfImFreq, gf_struct, beta, n_iw)
     for b in ['up', 'down']:
         delta = sum(v ** 2 / (iw - e) for v, e in zip([0.6, 0.4], [-0.7, 0.9]))
@@ -130,7 +135,7 @@ def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, 
     numpy.random.seed(0)
     sol = HPhiSolver(beta, gf_struct, u_mat, n_iw)
     sol.set_G0_iw(G0)
-    params = {'exec_path': HPHI, 'n_bath': n_bath, 'exct': 4 ** n_site, 'fit_gtol': 1e-8,
+    params = {'exec_path': HPHI, 'n_bath': n_bath, 'exct': exct or 4 ** n_site, 'fit_gtol': 1e-8,
               'only_chiloc': True, 'save_chiloc': 'default', 'chiloc_window': window}
     mpirun = "mpirun -np 1"
     if mpi:
