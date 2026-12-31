@@ -1,0 +1,51 @@
+#
+# DCore -- Integrated DMFT software for correlated electrons
+# Copyright (C) 2017 The University of Tokyo
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+"""
+chi_loc with the HPhi solver: the pair-excitation runs use the same MPI ranks per HPhi run and the
+same OpenMP settings as the eigenvalue step (runs without HPhi).
+"""
+import numpy
+import pytest
+
+import dcore.impurity_solvers.hphi as hphi_module
+from dcore.impurity_solvers.hphi import HPhiSolver
+
+
+@pytest.mark.parametrize("mpirun, params, launcher, n_threads", [
+    ("mpirun -np 4", {'n_procs_per_hphi': 4, 'omp_num_threads': 2}, ["mpirun", "-np", "4"], '2'),
+    ("mpirun -np 4", {'omp_num_threads': 3}, [], '3'),
+    # rank count not parsable: the same launcher as the eigenvalue step
+    ("srun", {'omp_num_threads': 1}, ["srun"], '1'),
+])
+def test_chiloc_runs_use_eigen_layout(monkeypatch, mpirun, params, launcher, n_threads):
+    captured = {}
+    monkeypatch.setattr(HPhiSolver, "solve", lambda self, rot, mpirun_command, params_kw: None)
+
+    def fake_chiloc_pair(n_orb, beta, num_wb, exct, path, **kwargs):
+        captured.update(kwargs)
+        return {}
+    monkeypatch.setattr(hphi_module, "calc_chiloc_pair", fake_chiloc_pair)
+
+    norb = 1
+    gf_struct = {'up': list(range(norb)), 'down': list(range(norb))}
+    sol = HPhiSolver(10.0, gf_struct, numpy.zeros((2 * norb,) * 4), 10)
+    p = dict(params, exec_path='true', n_bath=1, exct=4, only_chiloc=True)
+    sol.calc_Xloc_ph(None, mpirun, 0, 2, p)
+    assert captured['launcher'] == launcher
+    assert captured['env']['OMP_NUM_THREADS'] == n_threads
+    assert captured['env']['OMP_WAIT_POLICY'] in ('PASSIVE', 'ACTIVE')

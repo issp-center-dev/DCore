@@ -906,9 +906,9 @@ class HPhiSolver(SolverBase):
         Compute chi_loc (local susceptibility) in the p-h channel; X_loc is not supported.
 
         chi_loc(i Omega_m), m = 0..num_wb-1, is evaluated from pair-excitation spectra of the
-        computed eigenstates (see hphi_spectrum.calc_chiloc_pair). This requires an HPhi build
-        that supports pair excitations with SpectrumNumOp/SpectrumNumBra > 1 in HubbardGC and
-        SpectrumProjectWindow.
+        computed eigenstates (see hphi_spectrum.calc_chiloc_pair). This requires HPhi 4.0.0
+        or later (pair excitations with SpectrumNumOp/SpectrumNumBra > 1 in HubbardGC and
+        SpectrumProjectWindow).
 
         params_kw may contain 'only_chiloc' (must be True), 'save_chiloc', and
         'chiloc_window' (float, default 0.1): eigenstates within this energy of each state
@@ -935,9 +935,18 @@ class HPhiSolver(SolverBase):
 
         exec_path = expand_path(params_kw['exec_path'])
         exct = min(params_kw.get('exct', 1), 4**(self.n_orb + params_kw.get('n_bath', 0)))
+        # The pair-excitation runs read the eigenvectors written by the eigenvalue step, so they
+        # use the same number of MPI ranks (n_inner) and OpenMP threads as that step.
+        try:
+            np = int(shlex.split(mpirun_command)[-1])
+        except (ValueError, IndexError):
+            np = None
+        n_inner, _, _, mpi_prefix = gf_parallel_layout(mpirun_command, np, params_kw.get('n_procs_per_hphi', 1))
+        env = omp_env(n_inner if np is not None else None, params_kw.get('omp_num_threads', None))
         print("\nComputing chi_loc ...")
         chiloc = calc_chiloc_pair(self.n_orb, self.beta, num_wb, exct, exec_path,
-                                  window=params_kw.get('chiloc_window', 0.1))
+                                  window=params_kw.get('chiloc_window', 0.1),
+                                  env=env, launcher=shlex.split(mpi_prefix))
         print("\nFinish chi_loc calc.")
         return None, chiloc
 

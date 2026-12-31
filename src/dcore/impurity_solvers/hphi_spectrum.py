@@ -877,7 +877,7 @@ if __name__ == "__main__":
 # ---------------------------------------------------------------------------
 # Local susceptibility chi_loc(i Omega_m) from pair-excitation spectra
 #
-# Requires an HPhi build that supports, for CalcModel=HubbardGC, the off-diagonal spectrum
+# Requires HPhi 4.0.0 or later, which supports, for CalcModel=HubbardGC, the off-diagonal spectrum
 # with pair excitations, SpectrumNumOp/SpectrumNumBra > 1 with pair excitations
 # (pair_ex_<op>.def, pair_ex_bra_<b>.def), and SpectrumProjectWindow.
 #
@@ -935,12 +935,17 @@ def _write_pair_def(path, keyword, row):
 
 
 def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e-8,
-                     header="zvo", output_dir="./output", parent_dir=None, env=None):
+                     header="zvo", output_dir="./output", parent_dir=None, env=None, launcher=None):
     """
     Compute chi_loc(i Omega_m), m = 0..num_wb-1, from pair-excitation spectra of HPhi.
 
     The eigenvalue step must have been done in parent_dir (default: cwd) with CalcModel=HubbardGC
     and OneBodyG for the impurity orbitals (see write_onebody_g_def).
+
+    env : environment of the HPhi runs (e.g. from omp_env); None inherits the current one.
+    launcher : list of str prepended to the HPhi command (e.g. the MPI launcher). The runs read
+               the eigenvectors of the eigenvalue step, so they must use the same number of MPI
+               ranks as that step.
 
     Returns
     -------
@@ -1002,12 +1007,12 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
             _write_pair_def(os.path.join(calc_dir, "pair_ex_{}.def".format(k)), "NPair", ops[k])
             _write_pair_def(os.path.join(calc_dir, "pair_ex_bra_{}.def".format(k)), "NPairExcitationBra", ops[k])
         with open(os.path.join(calc_dir, "std.log"), "w") as log:
-            ret = subprocess.call([path_to_HPhi, "-e", "namelist_ex.def"], cwd=calc_dir,
+            ret = subprocess.call(list(launcher or []) + [path_to_HPhi, "-e", "namelist_ex.def"], cwd=calc_dir,
                                   stdout=log, stderr=log, env=env)
         if ret != 0:
             raise RuntimeError("HPhi failed in {} (see std.log there). chi_loc with the HPhi solver requires "
-                               "an HPhi build that supports pair excitations with SpectrumNumOp/SpectrumNumBra > 1 "
-                               "in HubbardGC and SpectrumProjectWindow.".format(calc_dir))
+                               "HPhi 4.0.0 or later (pair excitations with SpectrumNumOp/SpectrumNumBra > 1 "
+                               "in HubbardGC and SpectrumProjectWindow).".format(calc_dir))
         return calc_dir
 
     dir_minus = run("chiloc_minus", -1)   # z = E_n - i Omega

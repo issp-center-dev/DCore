@@ -19,8 +19,8 @@
 chi_loc of the HPhi solver (calc_Xloc_ph with only_chiloc) against the Lehmann representation
 evaluated here by full diagonalization of the same Hamiltonian (read back from HPhi's input files).
 
-Requires an HPhi build that supports pair excitations with SpectrumNumOp/SpectrumNumBra > 1 in
-HubbardGC and SpectrumProjectWindow; set DCORE_HPHI_PAIR_EXEC to its path. Skipped otherwise.
+Requires HPhi 4.0.0 or later (pair excitations with SpectrumNumOp/SpectrumNumBra > 1 in
+HubbardGC and SpectrumProjectWindow); set DCORE_HPHI_PAIR_EXEC to its path. Skipped otherwise.
 """
 import os
 from itertools import product

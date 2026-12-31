@@ -117,9 +117,8 @@ eigenstates (``exct``), with all :math:`c^\dagger c` operators of the impurity a
 (default ``0.1``) are treated exactly from their matrix elements; they must be among the ``exct``
 computed eigenstates, which makes :math:`\Omega = 0` regular.
 
-This requires an HPhi build that supports pair excitations with ``SpectrumNumOp`` and
-``SpectrumNumBra`` larger than one in the grand-canonical Hubbard model, and
-``SpectrumProjectWindow``. It is not available with spin-orbit coupling or with the sector-resolved
+This requires HPhi 4.0.0 or later (pair excitations with ``SpectrumNumOp`` and ``SpectrumNumBra``
+larger than one in the grand-canonical Hubbard model, and ``SpectrumProjectWindow``). It is not available with spin-orbit coupling or with the sector-resolved
 paths (``DCORE_HPHI_CANONICAL_SECTORS``, ``DCORE_HPHI_BRAKET``).
 
 ::
