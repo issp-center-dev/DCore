@@ -926,6 +926,9 @@ class HPhiSolver(SolverBase):
             if os.environ.get(var, "0") == "1":
                 raise RuntimeError(f"chi_loc with the HPhi solver requires the grand-canonical path; unset {var}.")
         save_chiloc = parse_save_chiloc(params_kw.get('save_chiloc', 'default'), default=True)
+        window = float(params_kw.get('chiloc_window', 0.1))
+        if not (numpy.isfinite(window) and window > 0):
+            raise ValueError(f"chiloc_window must be a finite positive number, got {window}")
 
         params = dict(params_kw)
         params['_onebody_g'] = True
@@ -945,8 +948,7 @@ class HPhiSolver(SolverBase):
         env = omp_env(n_inner if np is not None else None, params_kw.get('omp_num_threads', None))
         print("\nComputing chi_loc ...")
         chiloc = calc_chiloc_pair(self.n_orb, self.beta, num_wb, exct, exec_path,
-                                  window=params_kw.get('chiloc_window', 0.1),
-                                  env=env, launcher=shlex.split(mpi_prefix))
+                                  window=window, env=env, launcher=shlex.split(mpi_prefix))
         print("\nFinish chi_loc calc.")
         return None, chiloc
 

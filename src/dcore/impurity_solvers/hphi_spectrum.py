@@ -951,6 +951,10 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
     -------
     dict : (p, q, r, s) -> complex array of shape (num_wb,)
     """
+    if not (np.isfinite(window) and window > 0):
+        raise ValueError("chiloc_window must be a finite positive number, got {}".format(window))
+    if not (np.isfinite(eta) and eta > 0):
+        raise ValueError("eta must be a finite positive number, got {}".format(eta))
     parent_dir = os.path.abspath(parent_dir or os.getcwd())
     out_parent = os.path.join(parent_dir, output_dir)
     om = 2 * np.pi / beta
@@ -1019,12 +1023,19 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
     dir_plus = run("chiloc_plus", +1)     # z = E_n + i Omega
 
     def spectrum(d, n, k, b):
-        dat = np.loadtxt(os.path.join(d, output_dir, "{}_DynamicalGreen_{}_{}_{}.dat".format(header, n, k, b)))
+        path = os.path.join(d, output_dir, "{}_DynamicalGreen_{}_{}_{}.dat".format(header, n, k, b))
+        dat = np.loadtxt(path, ndmin=2)
+        if dat.shape[0] != num_wb or dat.shape[1] < 4 or not np.all(np.isfinite(dat[:, 2:4])):
+            raise RuntimeError("{}: expected {} rows of finite values".format(path, num_wb))
         return dat[:, 2] + 1j * dat[:, 3]
 
     def projected(d, n, k, b):
         path = os.path.join(d, output_dir, "{}_ProjectedWeight_{}_{}_{}.dat".format(header, n, k, b))
         dat = np.loadtxt(path, ndmin=2)
+        if dat.size == 0:
+            return np.zeros(0, dtype=int), np.zeros(0), np.zeros(0, dtype=complex)
+        if dat.shape[1] < 4:
+            raise RuntimeError("{}: unexpected format".format(path))
         return dat[:, 0].astype(int), dat[:, 1], dat[:, 2] + 1j * dat[:, 3]
 
     # thermal <c^+_{i s} c_{j t}>

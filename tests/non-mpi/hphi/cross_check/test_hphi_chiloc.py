@@ -21,6 +21,9 @@ evaluated here by full diagonalization of the same Hamiltonian (read back from H
 
 Requires HPhi 4.0.0 or later (pair excitations with SpectrumNumOp/SpectrumNumBra > 1 in
 HubbardGC and SpectrumProjectWindow); set DCORE_HPHI_PAIR_EXEC to its path. Skipped otherwise.
+The case with four MPI ranks per HPhi run additionally needs an MPI build of HPhi and
+DCORE_HPHI_PAIR_MPIRUN, the launcher with the rank count as the last token
+(e.g. "mpirun --oversubscribe -np 4").
 """
 import os
 from itertools import product
@@ -34,6 +37,7 @@ from dcore.impurity_solvers.hphi import HPhiSolver
 from dcore.impurity_solvers.hphi_spectrum import chiloc_keys
 
 HPHI = os.environ.get("DCORE_HPHI_PAIR_EXEC")
+MPIRUN = os.environ.get("DCORE_HPHI_PAIR_MPIRUN")
 pytestmark = pytest.mark.skipif(not HPHI, reason="needs DCORE_HPHI_PAIR_EXEC")
 
 
@@ -89,11 +93,18 @@ def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb):
     return out
 
 
-@pytest.mark.parametrize("n_orb, n_bath, U, Up, J", [(1, 1, 2.0, 0.0, 0.0), (2, 1, 2.0, 1.2, 0.4)])
-def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J):
+@pytest.mark.parametrize("n_orb, n_bath, U, Up, J, hop_im, num_wb, window, mpi", [
+    (1, 1, 2.0, 0.0, 0.0, 0.0, 1, 0.1, False),   # static only (num_wb = 1, the default)
+    (1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, False),
+    (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 0.1, False),   # complex inter-orbital hopping
+    (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 1.0, False),   # wider window: more pairs treated exactly
+    pytest.param(1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, True,
+                 marks=pytest.mark.skipif(not MPIRUN, reason="needs DCORE_HPHI_PAIR_MPIRUN")),
+])
+def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, window, mpi):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DCORE_HPHI_INTERNAL_LOOP", "1")
-    beta, n_iw, num_wb = 5.0, 200, 4
+    beta, n_iw = 5.0, 200
     f = lambda o, s: o + n_orb * s
     u_mat = numpy.zeros((2 * n_orb,) * 4)
     for a, b in product(range(n_orb), repeat=2):
@@ -108,7 +119,7 @@ def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J):
                     u_mat[f(a, s1), f(a, s2), f(b, s1), f(b, s2)] = J
     gf_struct = {'up': list(range(n_orb)), 'down': list(range(n_orb))}
     iw = 1j * (2 * numpy.arange(-n_iw, n_iw) + 1) * numpy.pi / beta
-    h = numpy.array([[-0.8, 0.3], [0.3, -1.2]])[:n_orb, :n_orb]
+    h = numpy.array([[-0.8, 0.3 + 1j * hop_im], [0.3 - 1j * hop_im, -1.2]])[:n_orb, :n_orb]
     G0 = make_block_gf(GfImFreq, gf_struct, beta, n_iw)
     for b in ['up', 'down']:
         delta = sum(v ** 2 / (iw - e) for v, e in zip([0.6, 0.4], [-0.7, 0.9]))
@@ -120,15 +131,24 @@ def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J):
     sol = HPhiSolver(beta, gf_struct, u_mat, n_iw)
     sol.set_G0_iw(G0)
     params = {'exec_path': HPHI, 'n_bath': n_bath, 'exct': 4 ** n_site, 'fit_gtol': 1e-8,
-              'only_chiloc': True, 'save_chiloc': 'default'}
-    xloc, chi = sol.calc_Xloc_ph(None, "mpirun -np 1", 2, num_wb, params)
+              'only_chiloc': True, 'save_chiloc': 'default', 'chiloc_window': window}
+    mpirun = "mpirun -np 1"
+    if mpi:
+        mpirun = MPIRUN
+        params.update(n_procs_per_hphi=int(MPIRUN.split()[-1]), omp_num_threads=1)
+    xloc, chi = sol.calc_Xloc_ph(None, mpirun, 2, num_wb, params)
     assert xloc is None
     assert set(chi) == set(chiloc_keys(n_orb))
+    assert all(v.shape == (num_wb,) for v in chi.values())
 
     H, c, cd, idx = _hamiltonian_from_hphi_input(n_site)
     chi_ref = _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb)
     for k in chi_ref:
         assert numpy.abs(chi[k] - chi_ref[k]).max() < 1e-6, k
+    # the test exercises nonzero static and imaginary components
+    assert max(abs(v[0]) for v in chi_ref.values()) > 1e-2
+    if hop_im:
+        assert max(abs(v.imag).max() for v in chi_ref.values()) > 1e-4
 
     # X_loc is not supported
     with pytest.raises(NotImplementedError):

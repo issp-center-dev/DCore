@@ -49,3 +49,15 @@ def test_chiloc_runs_use_eigen_layout(monkeypatch, mpirun, params, launcher, n_t
     assert captured['launcher'] == launcher
     assert captured['env']['OMP_NUM_THREADS'] == n_threads
     assert captured['env']['OMP_WAIT_POLICY'] in ('PASSIVE', 'ACTIVE')
+
+
+@pytest.mark.parametrize("window", [0.0, -0.1, float("nan"), float("inf")])
+def test_chiloc_window_validation(monkeypatch, window):
+    monkeypatch.setattr(HPhiSolver, "solve", lambda self, rot, mpirun_command, params_kw: None)
+    gf_struct = {'up': [0], 'down': [0]}
+    sol = HPhiSolver(10.0, gf_struct, numpy.zeros((2,) * 4), 10)
+    p = dict(exec_path='true', n_bath=1, exct=4, only_chiloc=True, chiloc_window=window)
+    with pytest.raises(ValueError):
+        sol.calc_Xloc_ph(None, "mpirun -np 1", 0, 2, p)
+    with pytest.raises(ValueError):
+        hphi_module.calc_chiloc_pair(1, 10.0, 2, 4, 'true', window=window)
