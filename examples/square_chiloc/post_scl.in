@@ -1,0 +1,13 @@
+# chiq_post.py for the results of calc_Iq_scl.py (chi_q_scl and I_q_scl)
+[chiq_common]
+input = "dmft_bse.h5"
+output = "dmft_bse.out.h5"
+type = ["scl"]
+omega_q = "q_path.dat"
+
+[chiq_main]
+work_dir = "work/chiq"
+
+[chiq_post]
+output_dir = "bse"
+mode = ["eigen"]

@@ -1,0 +1,7 @@
+# Strong-coupling formula (SCL) with the two-pole approximation: excitation energies
+# from the half-filled state (U/2 for the Hubbard model at half filling)
+[SCL]
+E_plus = 4.0
+E_minus = 4.0
+# input = dmft_bse.h5
+# output = dmft_bse.out.h5
