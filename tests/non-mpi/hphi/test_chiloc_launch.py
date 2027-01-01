@@ -28,7 +28,7 @@ from dcore.impurity_solvers.hphi import HPhiSolver
 
 @pytest.mark.parametrize("mpirun, params, launcher, n_threads", [
     ("mpirun -np 4", {'n_procs_per_hphi': 4, 'omp_num_threads': 2}, ["mpirun", "-np", "4"], '2'),
-    ("mpirun -np 4", {'omp_num_threads': 3}, [], '3'),
+    ("mpirun -np 4", {'omp_num_threads': 3, 'exct_weight_threshold': 1e-6}, [], '3'),
     # rank count not parsable: the same launcher as the eigenvalue step
     ("srun", {'omp_num_threads': 1}, ["srun"], '1'),
 ])
@@ -49,6 +49,8 @@ def test_chiloc_runs_use_eigen_layout(monkeypatch, mpirun, params, launcher, n_t
     assert captured['launcher'] == launcher
     assert captured['env']['OMP_NUM_THREADS'] == n_threads
     assert captured['env']['OMP_WAIT_POLICY'] in ('PASSIVE', 'ACTIVE')
+    assert captured['exct_max'] == 4 ** 2                      # 1 orbital + 1 bath site
+    assert captured['weight_threshold'] == params.get('exct_weight_threshold', 1e-3)
 
 
 @pytest.mark.parametrize("window", [0.0, -0.1, float("nan"), float("inf")])
@@ -70,8 +72,19 @@ def test_chiloc_window_validation(monkeypatch, window):
     ([0.0, 0.5, 2.0], 10.0, 0.1, 16, []),                # the state near the cutoff has no weight
     ([0.0, 0.5, 1.0], 1.0, 0.6, 16, [1, 2]),             # high temperature, wide window
     ([0.0, 0.0, 0.5, 1.0], 1.0, 0.6, 4, []),             # all states computed
+    ([0.0, 0.0], 10.0, 0.1, None, []),                   # dimension not given
+    ([], 10.0, 0.1, 16, []),
+    ([0.0, 0.5, 1.0], 1.0, 0.5, 16, [2]),                # E_n + window == E_last is not within
 ])
 def test_chiloc_window_completeness(capsys, energies, beta, window, exct_max, expected):
     from dcore.impurity_solvers.hphi_spectrum import warn_if_chiloc_window_incomplete
     assert warn_if_chiloc_window_incomplete(energies, beta, window, exct_max) == expected
     assert ("may be too small for 'chiloc_window'" in capsys.readouterr().err) == bool(expected)
+
+
+def test_chiloc_window_completeness_threshold(capsys):
+    from dcore.impurity_solvers.hphi_spectrum import warn_if_chiloc_window_incomplete
+    e = [0.0, 0.5, 1.0]             # weights 1, e^-5 = 6.7e-3, e^-10 = 4.5e-5 at beta = 10
+    assert warn_if_chiloc_window_incomplete(e, 10.0, 0.6, 16) == [1]
+    assert warn_if_chiloc_window_incomplete(e, 10.0, 0.6, 16, weight_threshold=1e-5) == [1, 2]
+    assert warn_if_chiloc_window_incomplete(e, 10.0, 0.6, 16, weight_threshold=1e-2) == []

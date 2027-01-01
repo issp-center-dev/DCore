@@ -104,7 +104,7 @@ def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb):
     pytest.param(1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, 5.0, None, True,
                  marks=pytest.mark.skipif(not MPIRUN, reason="needs DCORE_HPHI_PAIR_MPIRUN")),
 ])
-def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, window, beta, exct, mpi):
+def test_chiloc(tmp_path, monkeypatch, capsys, n_orb, n_bath, U, Up, J, hop_im, num_wb, window, beta, exct, mpi):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DCORE_HPHI_INTERNAL_LOOP", "1")
     n_iw = 200
@@ -145,6 +145,8 @@ def test_chiloc(tmp_path, monkeypatch, n_orb, n_bath, U, Up, J, hop_im, num_wb, 
     assert xloc is None
     assert set(chi) == set(chiloc_keys(n_orb))
     assert all(v.shape == (num_wb,) for v in chi.values())
+    # all states, or complete windows of the thermally relevant states: no warning
+    assert "may be too small for 'chiloc_window'" not in capsys.readouterr().err
 
     H, c, cd, idx = _hamiltonian_from_hphi_input(n_site)
     chi_ref = _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb)

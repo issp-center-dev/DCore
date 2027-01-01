@@ -941,8 +941,11 @@ def warn_if_chiloc_window_incomplete(energies, beta, window, exct_max, weight_th
     The pairs (m, n) with |E_m - E_n| < window are treated exactly only if m is among the
     computed (lowest) eigenstates. Every missing state has an energy >= E_last, the highest
     computed energy, so for a state n with E_n + window > E_last such a pair cannot be ruled
-    out. Its contribution -w_m / (E_m - E_n) at Omega = 0 is then lost, which matters if
-    w_n (and hence possibly w_m) is not negligible. It never fires when all states are computed.
+    out. For such a pair the term of the missing state m (weight w_m) is lost, and at
+    Omega = 0 the pole of n's spectrum at E_m is not replaced by its exact limit (for an exact
+    degeneracy, beta w_n, which the +-eta average of the spectrum removes). This matters if
+    w_n (and hence possibly w_m) is not negligible. Reducing the window does not recover the
+    missing states; increase exct. It never fires when all states are computed.
 
     Returns the indices n of the thermally relevant states concerned (empty if none).
     """
@@ -957,8 +960,9 @@ def warn_if_chiloc_window_incomplete(energies, beta, window, exct_max, weight_th
         print("\n*** WARNING (HPhi solver, chi_loc): 'exct' may be too small for 'chiloc_window' ***\n"
               "  exct = {} eigenstates were computed (full space = {}). The state {} (E - E0 = {:.4g},\n"
               "  Boltzmann weight {:.2e}) is within chiloc_window = {:g} of the highest computed state\n"
-              "  (E - E0 = {:.4g}), so states within its window may be missing; their contribution at\n"
-              "  Omega = 0 is then lost. => Increase 'exct' (or reduce 'chiloc_window').\n".format(
+              "  (E - E0 = {:.4g}), so states within its window may be missing from the computed ones;\n"
+              "  chi_loc (in particular at Omega = 0) is then not exact for these pairs.\n"
+              "  => Increase 'exct'; if the result does not change, it was already converged.\n".format(
                   energies.size, exct_max, n, energies[n] - e0, weight[n], window, e_last - e0),
               file=sys.stderr)
     return bad
