@@ -99,6 +99,39 @@ Notes
   -x OMP_WAIT_POLICY`` with Open MPI).
 
 
+Local susceptibility (chi_loc) for dcore_bse
+--------------------------------------------
+
+The solver can compute the local susceptibility
+
+.. math::
+
+    \chi^\mathrm{loc}_{pqrs}(i\Omega_m) = \langle c^\dagger_p c_q ; c^\dagger_s c_r \rangle (i\Omega_m)
+
+(connected part, the same definition as in the :doc:`pomerol solver<../pomerol/pomerol>`) for
+``dcore_bse`` with ``calc_only_chiloc = True`` in the ``[bse]`` block. The two-particle Green's
+function :math:`X^\mathrm{loc}` is not supported. The susceptibility is evaluated from
+pair-excitation spectra :math:`\langle n| B^\dagger (z - H)^{-1} A |n\rangle` of the computed
+eigenstates (``exct``), with all :math:`c^\dagger c` operators of the impurity as :math:`A` and
+:math:`B`, in two HPhi runs. Eigenstates whose energies differ by less than ``chiloc_window``
+(default ``0.1``) are treated exactly from their matrix elements; they must be among the ``exct``
+computed eigenstates, which makes :math:`\Omega = 0` regular. If fewer than all states of the
+Hilbert space are computed, a warning is printed when a thermally relevant state (Boltzmann weight
+above ``exct_weight_threshold``) is within ``chiloc_window`` of the highest computed state, i.e.,
+when states within its window may be missing; increase ``exct`` in that case (reducing
+``chiloc_window`` does not recover the missing states).
+
+This requires HPhi 4.0.0 or later (pair excitations with ``SpectrumNumOp`` and ``SpectrumNumBra``
+larger than one in the grand-canonical Hubbard model, and ``SpectrumProjectWindow``). It is not
+available with spin-orbit coupling or with the sector-resolved paths
+(``DCORE_HPHI_CANONICAL_SECTORS``, ``DCORE_HPHI_FORCE_NE_SECTORS``, ``DCORE_HPHI_BRAKET``).
+
+::
+
+    [impurity_solver]
+    chiloc_window{float} = 0.1
+
+
 Choosing exct (degenerate ground states)
 ----------------------------------------
 

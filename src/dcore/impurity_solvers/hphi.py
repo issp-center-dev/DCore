@@ -27,7 +27,7 @@ from dcore._dispatcher import *
 
 from ..tools import make_block_gf, launch_mpi_subprocesses, extract_H0, extract_bath_params, expand_path
 from .base import SolverBase
-from .hphi_spectrum import calc_one_body_green_core_parallel, omp_env
+from .hphi_spectrum import calc_one_body_green_core_parallel, calc_chiloc_pair, omp_env, write_onebody_g_def
 from .pomerol import assign_from_numpy_array
 
 
@@ -465,6 +465,11 @@ class HPhiSolver(SolverBase):
         # Output namelist.def
         with open('./namelist.def', 'w') as f:
             print(namelist_def, end="", file=f)
+            if params_kw.get('_onebody_g', False):
+                # <c^+ c> of each eigenstate, used for chi_loc (calc_Xloc_ph)
+                print("OneBodyG  greenone.def", file=f)
+        if params_kw.get('_onebody_g', False):
+            write_onebody_g_def('./greenone.def', self.n_orb)
 
         # Output modpara.def
         with open('./modpara.def', 'w') as f:
@@ -895,6 +900,59 @@ class HPhiSolver(SolverBase):
         # TODO: move into a function -- end
 
         self._Sigma_iw << inverse(g0_imp) - inverse(self._Gimp_iw)
+
+    def calc_Xloc_ph(self, rot, mpirun_command, num_wf, num_wb, params_kw, only_chiloc=None):
+        """
+        Compute chi_loc (local susceptibility) in the p-h channel; X_loc is not supported.
+
+        chi_loc(i Omega_m), m = 0..num_wb-1, is evaluated from pair-excitation spectra of the
+        computed eigenstates (see hphi_spectrum.calc_chiloc_pair). This requires HPhi 4.0.0
+        or later (pair excitations with SpectrumNumOp/SpectrumNumBra > 1 in HubbardGC and
+        SpectrumProjectWindow).
+
+        params_kw may contain 'only_chiloc' (must be True), 'save_chiloc', and
+        'chiloc_window' (float, default 0.1): eigenstates within this energy of each state
+        are treated exactly; they must be among the exct computed eigenstates.
+        """
+        from ..program_options import parse_save_chiloc
+        if only_chiloc is None:
+            only_chiloc = params_kw.get('only_chiloc', False)
+        if not only_chiloc:
+            raise NotImplementedError("The HPhi solver computes only chi_loc. "
+                                      "Set [bse] calc_only_chiloc = True.")
+        if self.use_spin_orbit:
+            raise NotImplementedError("chi_loc with the HPhi solver is not implemented for spin-orbit coupling.")
+        for var in ("DCORE_HPHI_BRAKET", "DCORE_HPHI_CANONICAL_SECTORS", "DCORE_HPHI_FORCE_NE_SECTORS"):
+            if os.environ.get(var, "0") == "1":
+                raise RuntimeError(f"chi_loc with the HPhi solver requires the grand-canonical path; unset {var}.")
+        save_chiloc = parse_save_chiloc(params_kw.get('save_chiloc', 'default'), default=True)
+        window = float(params_kw.get('chiloc_window', 0.1))
+        if not (numpy.isfinite(window) and window > 0):
+            raise ValueError(f"chiloc_window must be a finite positive number, got {window}")
+
+        params = dict(params_kw)
+        params['_onebody_g'] = True
+        self.solve(rot, mpirun_command, params)
+        if not (save_chiloc or only_chiloc) or num_wb == 0:
+            return None, None
+
+        exec_path = expand_path(params_kw['exec_path'])
+        exct = min(params_kw.get('exct', 1), 4**(self.n_orb + params_kw.get('n_bath', 0)))
+        # The pair-excitation runs read the eigenvectors written by the eigenvalue step, so they
+        # use the same number of MPI ranks (n_inner) and OpenMP threads as that step.
+        try:
+            np = int(shlex.split(mpirun_command)[-1])
+        except (ValueError, IndexError):
+            np = None
+        n_inner, _, _, mpi_prefix = gf_parallel_layout(mpirun_command, np, params_kw.get('n_procs_per_hphi', 1))
+        env = omp_env(n_inner if np is not None else None, params_kw.get('omp_num_threads', None))
+        print("\nComputing chi_loc ...")
+        chiloc = calc_chiloc_pair(self.n_orb, self.beta, num_wb, exct, exec_path,
+                                  window=window, env=env, launcher=shlex.split(mpi_prefix),
+                                  exct_max=4**(self.n_orb + params_kw.get('n_bath', 0)),
+                                  weight_threshold=params_kw.get('exct_weight_threshold', 1e-3))
+        print("\nFinish chi_loc calc.")
+        return None, chiloc
 
     def name(self):
         return "HPhi"

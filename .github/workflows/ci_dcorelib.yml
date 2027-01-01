@@ -61,14 +61,14 @@ jobs:
       - name: download [HPhi]
         working-directory: ${{runner.workspace}}/HPhi
         run: |
-          wget https://github.com/issp-center-dev/HPhi/releases/download/v3.5.0/HPhi-3.5.0.tar.gz
-          tar zxvf HPhi-3.5.0.tar.gz
+          wget https://github.com/issp-center-dev/HPhi/releases/download/v4.0.0/HPhi-4.0.0.tar.gz
+          tar zxf HPhi-4.0.0.tar.gz
 
       - name: cmake [HPhi]
         working-directory: ${{runner.workspace}}/HPhi/build
         shell: bash
         run: |
-          cmake -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $GITHUB_WORKSPACE ../HPhi-3.5.0 -DCMAKE_INSTALL_PREFIX=${{runner.workspace}}/HPhi
+          cmake -DCMAKE_VERBOSE_MAKEFILE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 $GITHUB_WORKSPACE ../HPhi-4.0.0 -DCMAKE_INSTALL_PREFIX=${{runner.workspace}}/HPhi
           make install
 
       - name: Test with pytest
@@ -77,3 +77,13 @@ jobs:
           export PATH=${{runner.workspace}}/HPhi/bin:$PATH
           pytest tests/non-mpi/*/*.py
           mpirun -np 2 pytest tests/mpi/*/*.py
+
+      # chi_loc of the HPhi solver against the Lehmann representation (needs HPhi >= 4.0.0),
+      # including a run with four MPI ranks per HPhi run; in one job only (several minutes)
+      - name: Test chi_loc of the HPhi solver
+        if: ${{ matrix.python == '3.12' }}
+        run: |
+          export DCORE_TRIQS_COMPAT=1
+          export DCORE_HPHI_PAIR_EXEC=${{runner.workspace}}/HPhi/bin/HPhi
+          export DCORE_HPHI_PAIR_MPIRUN="mpirun --oversubscribe -np 4"
+          pytest -rs tests/non-mpi/hphi/cross_check/test_hphi_chiloc.py
