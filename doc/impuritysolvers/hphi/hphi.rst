@@ -115,7 +115,9 @@ pair-excitation spectra :math:`\langle n| B^\dagger (z - H)^{-1} A |n\rangle` of
 eigenstates (``exct``), with all :math:`c^\dagger c` operators of the impurity as :math:`A` and
 :math:`B`, in two HPhi runs. Eigenstates whose energies differ by less than ``chiloc_window``
 (default ``0.1``) are treated exactly from their matrix elements; they must be among the ``exct``
-computed eigenstates, which makes :math:`\Omega = 0` regular.
+computed eigenstates, which makes :math:`\Omega = 0` regular. A warning is printed if a
+thermally relevant state (Boltzmann weight above ``exct_weight_threshold``) is within
+``chiloc_window`` of the highest computed state, i.e., if states within its window may be missing.
 
 This requires HPhi 4.0.0 or later (pair excitations with ``SpectrumNumOp`` and ``SpectrumNumBra``
 larger than one in the grand-canonical Hubbard model, and ``SpectrumProjectWindow``). It is not

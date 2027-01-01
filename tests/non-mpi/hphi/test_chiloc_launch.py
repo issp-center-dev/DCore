@@ -63,3 +63,15 @@ def test_chiloc_window_validation(monkeypatch, window):
         sol.calc_Xloc_ph(None, "mpirun -np 1", 0, 2, p)
     with pytest.raises(ValueError):
         hphi_module.calc_chiloc_pair(1, 10.0, 2, 4, 'true', window=window)
+
+
+@pytest.mark.parametrize("energies, beta, window, exct_max, expected", [
+    ([0.0, 0.0], 10.0, 0.1, 16, [0, 1]),                 # cut inside the ground multiplet
+    ([0.0, 0.5, 2.0], 10.0, 0.1, 16, []),                # the state near the cutoff has no weight
+    ([0.0, 0.5, 1.0], 1.0, 0.6, 16, [1, 2]),             # high temperature, wide window
+    ([0.0, 0.0, 0.5, 1.0], 1.0, 0.6, 4, []),             # all states computed
+])
+def test_chiloc_window_completeness(capsys, energies, beta, window, exct_max, expected):
+    from dcore.impurity_solvers.hphi_spectrum import warn_if_chiloc_window_incomplete
+    assert warn_if_chiloc_window_incomplete(energies, beta, window, exct_max) == expected
+    assert ("may be too small for 'chiloc_window'" in capsys.readouterr().err) == bool(expected)

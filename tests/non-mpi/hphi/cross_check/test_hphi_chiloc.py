@@ -98,7 +98,7 @@ def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb):
     (1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, 5.0, None, False),
     (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 0.1, 5.0, None, False),   # complex inter-orbital hopping
     (2, 1, 2.0, 1.2, 0.4, 0.2, 4, 1.0, 5.0, None, False),   # wider window: more pairs treated exactly
-    # low temperature, 10 of 64 eigenstates (complete multiplets; next state at E - E0 = 1.0):
+    # low temperature, 10 of 64 eigenstates (complete multiplets; the next ones at E - E0 = 1.05):
     # the truncation error is of the order exp(-beta (E_10 - E_0))
     (1, 2, 2.0, 0.0, 0.0, 0.0, 3, 0.05, 20.0, 10, False),
     pytest.param(1, 1, 2.0, 0.0, 0.0, 0.0, 4, 0.1, 5.0, None, True,

@@ -934,8 +934,39 @@ def _write_pair_def(path, keyword, row):
         f.write("{} {} {} {} 1 1.0 0.0\n".format(*row))
 
 
+def warn_if_chiloc_window_incomplete(energies, beta, window, exct_max, weight_threshold=1e-3):
+    """
+    Warn if a state that may be missing from the computed eigenstates lies within the window.
+
+    The pairs (m, n) with |E_m - E_n| < window are treated exactly only if m is among the
+    computed (lowest) eigenstates. Every missing state has an energy >= E_last, the highest
+    computed energy, so for a state n with E_n + window > E_last such a pair cannot be ruled
+    out. Its contribution -w_m / (E_m - E_n) at Omega = 0 is then lost, which matters if
+    w_n (and hence possibly w_m) is not negligible. It never fires when all states are computed.
+
+    Returns the indices n of the thermally relevant states concerned (empty if none).
+    """
+    energies = np.asarray(energies, dtype=float)
+    if exct_max is None or energies.size >= exct_max or energies.size == 0:
+        return []
+    e0, e_last = energies.min(), energies.max()
+    weight = np.exp(-beta * (energies - e0))
+    bad = [n for n in range(energies.size) if weight[n] > weight_threshold and energies[n] + window > e_last]
+    if bad:
+        n = bad[-1]
+        print("\n*** WARNING (HPhi solver, chi_loc): 'exct' may be too small for 'chiloc_window' ***\n"
+              "  exct = {} eigenstates were computed (full space = {}). The state {} (E - E0 = {:.4g},\n"
+              "  Boltzmann weight {:.2e}) is within chiloc_window = {:g} of the highest computed state\n"
+              "  (E - E0 = {:.4g}), so states within its window may be missing; their contribution at\n"
+              "  Omega = 0 is then lost. => Increase 'exct' (or reduce 'chiloc_window').\n".format(
+                  energies.size, exct_max, n, energies[n] - e0, weight[n], window, e_last - e0),
+              file=sys.stderr)
+    return bad
+
+
 def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e-8,
-                     header="zvo", output_dir="./output", parent_dir=None, env=None, launcher=None):
+                     header="zvo", output_dir="./output", parent_dir=None, env=None, launcher=None,
+                     exct_max=None, weight_threshold=1e-3):
     """
     Compute chi_loc(i Omega_m), m = 0..num_wb-1, from pair-excitation spectra of HPhi.
 
@@ -946,6 +977,8 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
     launcher : list of str prepended to the HPhi command (e.g. the MPI launcher). The runs read
                the eigenvectors of the eigenvalue step, so they must use the same number of MPI
                ranks as that step.
+    exct_max : dimension of the Hilbert space; if given, warn if exct may be too small for the
+               window (see warn_if_chiloc_window_incomplete, with weight_threshold).
 
     Returns
     -------
@@ -969,6 +1002,7 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
     E = energies[:exct]
     w = np.exp(-beta * (E - E.min()))
     w /= w.sum()
+    warn_if_chiloc_window_incomplete(E, beta, window, exct_max, weight_threshold)
 
     def run(tag, sign):
         calc_dir = os.path.join(parent_dir, tag)

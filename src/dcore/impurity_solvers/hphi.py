@@ -948,7 +948,9 @@ class HPhiSolver(SolverBase):
         env = omp_env(n_inner if np is not None else None, params_kw.get('omp_num_threads', None))
         print("\nComputing chi_loc ...")
         chiloc = calc_chiloc_pair(self.n_orb, self.beta, num_wb, exct, exec_path,
-                                  window=window, env=env, launcher=shlex.split(mpi_prefix))
+                                  window=window, env=env, launcher=shlex.split(mpi_prefix),
+                                  exct_max=4**(self.n_orb + params_kw.get('n_bath', 0)),
+                                  weight_threshold=params_kw.get('exct_weight_threshold', 1e-3))
         print("\nFinish chi_loc calc.")
         return None, chiloc
 
