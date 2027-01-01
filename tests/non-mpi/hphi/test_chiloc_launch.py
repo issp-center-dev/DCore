@@ -79,7 +79,9 @@ def test_chiloc_window_validation(monkeypatch, window):
 def test_chiloc_window_completeness(capsys, energies, beta, window, exct_max, expected):
     from dcore.impurity_solvers.hphi_spectrum import warn_if_chiloc_window_incomplete
     assert warn_if_chiloc_window_incomplete(energies, beta, window, exct_max) == expected
-    assert ("may be too small for 'chiloc_window'" in capsys.readouterr().err) == bool(expected)
+    err = capsys.readouterr().err
+    assert ("may be too small for 'chiloc_window'" in err) == bool(expected)
+    assert ("Increase 'exct'" in err) == bool(expected)
 
 
 def test_chiloc_window_completeness_threshold(capsys):
