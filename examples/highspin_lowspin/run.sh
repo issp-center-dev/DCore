@@ -69,5 +69,5 @@ chiq_post.py ../bse.in || exit
 
 # Plot results (in the directory bse)
 cd bse || exit
-plot_chiq_path.py ../q_path.dat chi_q_eigen.dat
-plot_chiq_path.py ../q_path.dat chi0_q_eigen.dat --mode='chi0'
+plot_chiq_path.py ../q_path.dat chi_q_eigen.dat || exit
+plot_chiq_path.py ../q_path.dat chi0_q_eigen.dat --mode='chi0' || exit

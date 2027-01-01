@@ -73,7 +73,7 @@ chiq_post.py ../post_scl.in || exit
 
 # Plot results (in the directory bse)
 cd bse || exit
-plot_chiq_path.py ../q_path.dat chi0_q_eigen.dat --mode='chi0'
-plot_chiq_path.py ../q_path.dat chi_q_rrpa_eigen.dat --mode='rrpa'
-plot_chiq_path.py ../q_path.dat chi_q_scl_eigen.dat --mode='scl'
-plot_chiq_path.py ../q_path.dat I_q_scl_eigen.dat --mode='Iq'
+plot_chiq_path.py ../q_path.dat chi0_q_eigen.dat --mode='chi0' || exit
+plot_chiq_path.py ../q_path.dat chi_q_rrpa_eigen.dat --mode='rrpa' || exit
+plot_chiq_path.py ../q_path.dat chi_q_scl_eigen.dat --mode='scl' || exit
+plot_chiq_path.py ../q_path.dat I_q_scl_eigen.dat --mode='Iq' || exit
