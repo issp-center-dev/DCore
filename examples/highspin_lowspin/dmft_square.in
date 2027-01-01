@@ -28,3 +28,4 @@ max_step = 1
 [bse]
 num_wb = 1
 num_wf = 20
+X0q_qpoints_saved = "q_path.dat"

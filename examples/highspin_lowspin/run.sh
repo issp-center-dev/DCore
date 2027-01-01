@@ -9,9 +9,8 @@
 check_command dcore
 check_command dcore_bse
 check_command pomerol2dcore
-check_command BSE
-check_command bse_tool.py
-check_command bse_post.py
+check_command chiq_main.py
+check_command chiq_post.py
 check_command gen_qpath.py
 check_command plot_chiq_path.py
 
@@ -46,28 +45,29 @@ dcore --np $NUM_PROC $ini || exit
 echo "running dcore_check..."
 dcore_check $ini || exit
 
+# Generate q_path.dat (X0(q) is saved only on these q points; see X0q_qpoints_saved)
+gen_qpath.py $ini ../qpath.in || exit
+
 echo "running dcore_bse..."
 dcore_bse --np $NUM_PROC $ini || exit
 
 # ---------------------------------
-# BSE
+# ChiQ
 
 echo ""
 echo "##################"
-echo " BSE"
+echo " ChiQ"
 echo "##################"
 echo ""
 
 # Print version
-bse_tool.py --version || exit
+chiq_main.py --version || exit
 
-# Generate q_path.dat
-gen_qpath.py $ini ../qpath.in || exit
+# BSE and chi0
+mpirun -np $NUM_PROC chiq_main.py ../bse.in || exit
+chiq_post.py ../bse.in || exit
 
-# BSE
-mpirun -np $NUM_PROC bse_tool.py ../bse.in || exit
-bse_post.py ../bse.in || exit
-
-# Plot BSE results
-plot_chiq_path.py q_path.dat chi_q_eigen.dat
-plot_chiq_path.py q_path.dat chi0_q_eigen.dat --mode='chi0'
+# Plot results (in the directory bse)
+cd bse || exit
+plot_chiq_path.py ../q_path.dat chi_q_eigen.dat
+plot_chiq_path.py ../q_path.dat chi0_q_eigen.dat --mode='chi0'
