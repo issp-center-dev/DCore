@@ -718,6 +718,7 @@ def test_g2_memory_estimate():
     assert c1['chi_loc'] == 10 * 16
     assert c2['stage: output'] == c2['operators'] + c2['chi_loc operators'] + 2 * c2['chi_loc']
     assert c2['peak'] == c2['in use'] + c2['eigenvectors'] + c2['stage: output']
+    assert c2['stage: calculation'] - c1['stage: calculation'] == c2['chi_loc'] - c1['chi_loc']
 
 
 def test_g2_memory_warning(capsys):
@@ -727,6 +728,8 @@ def test_g2_memory_warning(capsys):
     keys = ['eigenvectors', 'diagonalization', 'operators', 'chi_loc operators', 'X_loc', 'chi_loc', 'temporary']
     est = dict({k: 0 for k in keys}, **{'in use': 50 * gib, 'peak': 51 * gib})
     print_g2_memory(est, 10 * gib)          # 1 GiB more of 10 GiB available: no warning
+    assert "WARNING" not in capsys.readouterr().err
+    print_g2_memory(dict(est, peak=58 * gib), 10 * gib)      # exactly 80%: no warning
     assert "WARNING" not in capsys.readouterr().err
     print_g2_memory(dict(est, peak=59 * gib), 10 * gib)
     assert "WARNING" in capsys.readouterr().err
