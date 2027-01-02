@@ -806,10 +806,12 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
     n_solves = 0
     for b, sec in enumerate(sectors):
         H, V = sec['H'], sec['V']
+        E_C = E_blocks[b]
         dim = H.shape[0]
         if V.shape[1] >= dim:
             continue            # all states of the sector are computed: chi_CC is exact
         dtype = np.result_type(H.dtype, V.dtype, complex)
+        Vh = V.conj().T
 
         def project(x):
             for _ in range(2):
@@ -824,17 +826,21 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
                 A = pair_op(b, i, j)
                 rhs[(i, j)] = None if A is None else project(A @ v_n)
 
-            def solve(r, shift):
-                """x = Q (H - E_n + shift)^{-1} Q r"""
+            def solve(r, shift, x0=None):
+                """x = Q (H - E_n + shift)^{-1} Q r
+
+                Since V are eigenvectors of H, Q (H - z) Q + P = (H - z) + V diag(1 - (E_C - z)) V^+
+                (z = E_n - shift), which needs one product with V^+ and one with V per iteration.
+                """
+                d = 1.0 - (E_C - E_n + shift)
+
                 def matvec(x):
-                    q = project(x)
-                    y = H @ q - (E_n - shift) * q
-                    return project(y) + (x - q)
+                    return H @ x - (E_n - shift) * x + V @ (d * (Vh @ x))
                 L = spla.LinearOperator((dim, dim), matvec=matvec, dtype=dtype)
                 if shift == 0:
-                    x, info = _krylov_solve(spla.cg, L, r, None, rtol, maxiter)
+                    x, info = _krylov_solve(spla.cg, L, r, x0, rtol, maxiter)
                 else:
-                    x, info = _krylov_solve(spla.bicgstab, L, r, None, rtol, maxiter)
+                    x, info = _krylov_solve(spla.bicgstab, L, r, x0, rtol, maxiter)
                     if info != 0:
                         x, info = _krylov_solve(spla.gmres, L, r, x, rtol, maxiter)
                 if info != 0:
@@ -847,16 +853,24 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
                 return project(x)
 
             # X[(i, j)][iw, sign] = Q (H - E_n + sign i Omega)^{-1} Q c^+_i c_j |n>
+            # For real H and vectors, the solution for -i Omega is the complex conjugate of that for
+            # +i Omega. The solution for the previous frequency is the initial guess.
             X = {}
             for key_op, r in rhs.items():
                 if r is None or not np.any(r):
                     X[key_op] = None
                     continue
+                real = np.isrealobj(H) and np.isrealobj(r)
                 X[key_op] = {}
+                x_prev = {}
                 for iw in range(num_wb):
-                    for sign in ((+1,) if iw == 0 else (+1, -1)):
-                        X[key_op][iw, sign] = solve(r.astype(dtype), sign * 1j * om[iw])
+                    for sign in ((+1,) if iw == 0 or real else (+1, -1)):
+                        x0 = x_prev.get(sign, x_prev.get(+1))
+                        X[key_op][iw, sign] = solve(r.astype(dtype), sign * 1j * om[iw], x0)
+                        x_prev[sign] = X[key_op][iw, sign]
                         n_solves += 1
+                    if iw > 0 and real:
+                        X[key_op][iw, -1] = X[key_op][iw, +1].conj()
             w_n = eig.weights[b][n]
             for (p, q, r, s) in keys:
                 val = out[(p, q, r, s)]
