@@ -700,7 +700,7 @@ def test_g2_memory_estimate():
     assert est['chi_loc operators'] == 16 * (16 + 36 + 16) * 8
     assert est['X_loc'] == 10 * 32 * 16
     # transformation, chunks, full-grid buffers, chi_loc kernel (max(max_elements, 36))
-    assert est['temporary'] == 3 * 36 * 8 + 4 * 100 * 16 + 3 * 32 * 16 + 100 * 16
+    assert est['temporary'] == 3 * 36 * 8 + 12 * 100 * 16 + 3 * 32 * 16 + 100 * 16
     assert est['stage: output'] == est['operators'] + est['chi_loc operators'] + 2 * est['X_loc']
     assert est['peak'] == est['in use'] + est['eigenvectors'] + max(
         est['stage: diagonalization'], est['stage: calculation'], est['stage: output'])
@@ -714,9 +714,9 @@ def test_g2_memory_estimate():
     # the eigenvectors of the sectors diagonalized in the main step are already in memory
     part = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, Ns_diag=[2])
     assert part['eigenvectors'] == 36 * 8 and part['diagonalization'] == 3 * 36 * 8
-    # sparse sampling keeps more chunks at the same time
-    assert estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, max_elements=100, chunk_arrays=12)['temporary'] \
-        - estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, max_elements=100)['temporary'] == 8 * 100 * 16
+    # the number of chunk arrays kept at the same time
+    assert estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, max_elements=100)['temporary'] \
+        - estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, max_elements=100, chunk_arrays=4)['temporary'] == 8 * 100 * 16
     # chi_loc result and its output copy grow with the number of bosonic frequencies
     c1 = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, chiloc=True, max_elements=100, chiloc_num_wb=1)
     c2 = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, chiloc=True, max_elements=100, chiloc_num_wb=10 ** 5)

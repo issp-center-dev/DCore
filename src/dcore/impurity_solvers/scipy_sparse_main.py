@@ -888,7 +888,7 @@ def _resident_memory():
 
 
 def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, chiloc=False,
-                       max_elements=4000000, chiloc_num_wb=0, Ns_diag=None, chunk_arrays=4):
+                       max_elements=4000000, chiloc_num_wb=0, Ns_diag=None, chunk_arrays=12):
     """
     Rough estimate of the memory (bytes) of the two-particle path with full diagonalization.
 
@@ -899,7 +899,8 @@ def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, c
     Ns_diag : the sectors that are diagonalized here (default: Ns); the eigenvectors of the others
               are already in memory
     chunk_arrays : number of arrays of max_elements complex elements that the Lehmann sums keep at
-                   the same time (about 4 on the box grid, up to about 12 for sparse sampling)
+                   the same time (up to about 12; the box grid uses the same routine as sparse
+                   sampling for coincident frequencies)
     Returns dict of the parts, 'in use' (the memory of this process now), the peaks of the stages
     ('stage: diagonalization', 'stage: calculation', 'stage: output') and 'peak'
     """
@@ -1023,8 +1024,7 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         xloc_shape = None
     Ns_diag = [N for N in Ns if eigvals[N] is None or eigvals[N].size != dims[N]]
     est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0,
-                             chiloc_num_wb=chiloc_num_wb, Ns_diag=Ns_diag,
-                             chunk_arrays=12 if g2_mode == 'sparse' else 4)
+                             chiloc_num_wb=chiloc_num_wb, Ns_diag=Ns_diag)
     print_g2_memory(est, _available_memory())
 
     # Full diagonalization in each sector
