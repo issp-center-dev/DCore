@@ -1,0 +1,5 @@
+[info]
+author = k-yoshimi
+version = 4.2.0+ (develop)
+date = 2027/01/02/
+description = chi(q) from chi_loc only (RRPA and SCL) with the scipy/sparse solver (with bath)

@@ -1,11 +1,15 @@
-[bse_common]
+[chiq_common]
 input = "dmft_bse.h5"
-type = ['chi0', 'bse']  # 'chi0', 'bse', 'scl', 'rpa', 'rrpa'
+output = "dmft_bse.out.h5"
+type = ["chi0", "bse"]  # "chi0", "bse", "scl", "rpa", "rrpa"
 omega_q = "q_path.dat"
 
-[bse_tool]
-solver = "BSE"
+[chiq_main]
+work_dir = "work/chiq"
+# num_wf = 20  # If not specified, the value is determined from X_loc
 
-[bse_post]
-mode = ['eigen']
-order = 'file'
+[chiq_post]
+output_dir = "bse"
+mode = ["eigen"]  # "matrix_element", "eigen", "linear_combination"
+order = "file"  # "descend" (default), "overlap", "file"
+order_file = "eigenvec.in"  # for order="file" (relative to the working directory)

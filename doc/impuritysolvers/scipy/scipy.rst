@@ -95,6 +95,8 @@ The quantities are evaluated from the Lehmann representation using all eigenstat
 
 Computational cost grows quickly with the number of bath sites. As a guide, one orbital with three bath sites (256 states) and ``num_wf = 20``, ``num_wb = 5`` takes about half a minute for all spin components on a single node.
 
+With ``calc_only_chiloc = True`` in the ``[bse]`` block, only :math:`\chi^\mathrm{loc}` is computed, which is much cheaper than :math:`X^\mathrm{loc}`. It is sufficient for the approximations of ChiQ that do not need :math:`X^\mathrm{loc}`, namely RRPA and the strong-coupling formula (SCL). The example ``examples/square_chiloc`` computes :math:`\chi(q)` in these approximations for the square-lattice Hubbard model with two bath sites.
+
 .. _scipy_real_frequency:
 
 Real-frequency self-energy

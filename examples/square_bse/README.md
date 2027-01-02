@@ -11,9 +11,8 @@ BSE in square-lattice Hubbard model
 
     - ``pomerol2dcore``
 
-    - ``BSE``
-
-    - ``bse_tool.py`` and others
+    - ChiQ: ``chiq_main.py``, ``chiq_post.py``, ``gen_qpath.py``, ``plot_chiq_path.py``
+      (https://github.com/issp-center-dev/ChiQ)
 
 - Environment variables
 

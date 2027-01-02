@@ -1,0 +1,13 @@
+# chi0(q) and the RRPA susceptibility chi(q), which need chi_loc but not X_loc
+[chiq_common]
+input = "dmft_bse.h5"
+output = "dmft_bse.out.h5"
+type = ["chi0", "rrpa"]  # "chi0", "bse", "scl", "rpa", "rrpa"
+omega_q = "q_path.dat"
+
+[chiq_main]
+work_dir = "work/chiq"
+
+[chiq_post]
+output_dir = "bse"
+mode = ["eigen"]  # "matrix_element", "eigen", "linear_combination"
