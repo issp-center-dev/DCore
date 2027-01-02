@@ -571,6 +571,24 @@ def test_chiloc_krylov(n_site, beta, k, cplx):
         assert np.abs(got_full[key] - lehmann[key]).max() < 1e-12
 
 
+@pytest.mark.parametrize("cplx", [False, True])
+def test_chiloc_krylov_cut_weight(cplx):
+    """With cut_weight, the computed states of small weight are treated like the states not computed"""
+    beta, num_wb, k = 5.0, 4, 6
+    full, trunc, pair_op, keys = _random_sectors(3, 2, cplx, k)
+    eig = EigenSystem([t['E'] for t in trunc], beta)
+    incomplete = [b for b, t in enumerate(trunc) if t['E'].size < full[b]['E'].size]
+    cut = 1.5 * max(eig.weights[b][-1] for b in incomplete)
+    kept = [t if b not in incomplete else dict(t, E=t['E'][eig.weights[b] >= cut], V=t['V'][:, eig.weights[b] >= cut])
+            for b, t in enumerate(trunc)]
+    n_removed = sum(t['E'].size for t in trunc) - sum(t['E'].size for t in kept)
+    assert n_removed >= 2
+    ref = _chiloc_truncated_ref(beta, full, kept, pair_op, keys, num_wb)
+    got = chiloc_ph_krylov(beta, trunc, pair_op, keys, num_wb, rtol=1e-12, cut_weight=cut)
+    for key in keys:
+        assert np.abs(got[key] - ref[key]).max() < 1e-10, key
+
+
 @pytest.mark.parametrize("method", ["auto", "krylov"])
 def test_solver_chiloc_krylov(tmp_path, monkeypatch, method):
     """chi_loc from the solver with few computed eigenstates (no full diagonalization) at low T"""
@@ -602,6 +620,20 @@ def test_solver_chiloc_krylov_split_multiplet(tmp_path, monkeypatch):
         sol.calc_Xloc_ph(None, "", 2, 3, params)
     log = open("stdout.log").read()
     assert "Increase n_eigen" in log
+
+
+def test_solver_chiloc_krylov_lanczos(tmp_path, monkeypatch):
+    """The Lanczos eigensolver does not guarantee complete multiplets: rejected for the Krylov method"""
+    monkeypatch.chdir(tmp_path)
+    sol = _make_solver(U=2.0, n_bath=2, beta=20.0)
+    params = {'n_bath': 2, 'fit_gtol': 1e-8, 'only_chiloc': True, 'dim_full_diag': 10, 'n_eigen': 8,
+              'check_n_eigen': False, 'chiloc_method': 'krylov', 'eigen_solver': 'lanczos'}
+    with pytest.raises(RuntimeError):
+        sol.calc_Xloc_ph(None, "", 2, 3, params)
+    assert "requires eigen_solver=eigsh" in open("stdout.log").read()
+    # the Lehmann method (full diagonalization of the two-particle path) still works
+    _, chi = sol.calc_Xloc_ph(None, "", 2, 3, dict(params, chiloc_method='lehmann'))
+    assert set(chi) == set(ph_keys(2, True))
 
 
 def test_blas_env(monkeypatch):

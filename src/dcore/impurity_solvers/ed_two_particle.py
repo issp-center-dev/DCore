@@ -748,11 +748,11 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
     rtol, maxiter : of the iterative solvers (conjugate gradient at Omega = 0, BiCGSTAB
                     otherwise, with GMRES as fallback)
     cut_weight : in a sector that is not computed completely, the computed states with a Boltzmann
-                 weight below cut_weight are treated as empty as well (the states near the cut, whose
-                 equations at Omega = 0 may be ill-conditioned by nearly degenerate states not
-                 computed); an error is raised if the highest computed state of such a sector has a
-                 larger weight (the states not computed may then be relevant). None: all computed
-                 states are used and there is no check.
+                 weight below cut_weight are removed from C, i.e., treated like the states not computed
+                 (the states near the cut, whose equations at Omega = 0 may be ill-conditioned by nearly
+                 degenerate states not computed); an error is raised if the highest computed state of
+                 such a sector has a larger weight (the states not computed may then be relevant).
+                 None: all computed states are used and there is no check.
 
     Returns
     -------
@@ -760,20 +760,28 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
     """
     import scipy.sparse.linalg as spla
 
-    E_blocks = [np.asarray(sec['E'], dtype=float) for sec in sectors]
-    eig = EigenSystem(E_blocks, beta)
     om = 2 * np.pi * np.arange(num_wb) / beta
 
+    # In a sector not computed completely, the computed states with a weight below cut_weight are
+    # removed from C, i.e., treated like the states not computed (their pairs with the states kept
+    # are then in the resolvent terms). The weights within C remain Boltzmann weights, as assumed by
+    # the Lehmann sum (chiloc_ph) at Omega = 0.
+    sectors = [dict(sec) for sec in sectors]
     if cut_weight is not None:
+        eig_all = EigenSystem([np.asarray(sec['E'], dtype=float) for sec in sectors], beta)
         for b, sec in enumerate(sectors):
-            if 0 < E_blocks[b].size < sec['H'].shape[0]:
-                if eig.weights[b][-1] > cut_weight:
+            E = np.asarray(sec['E'], dtype=float)
+            if 0 < E.size < sec['H'].shape[0]:
+                if eig_all.weights[b][-1] > cut_weight:
                     raise RuntimeError(
                         "chi_loc (Krylov): the highest computed eigenstate of a sector (dim {}, E = {}) has the "
                         "Boltzmann weight {:.2e} > {:.0e} (chiloc_weight_threshold); the states not computed "
                         "may be relevant. Increase n_eigen.".format(
-                            sec['H'].shape[0], E_blocks[b][-1], eig.weights[b][-1], cut_weight))
-                eig.weights[b] = np.where(eig.weights[b] < cut_weight, 0.0, eig.weights[b])
+                            sec['H'].shape[0], E[-1], eig_all.weights[b][-1], cut_weight))
+                keep = eig_all.weights[b] >= cut_weight
+                sec['E'], sec['V'] = E[keep], np.asarray(sec['V'])[:, keep]
+    E_blocks = [np.asarray(sec['E'], dtype=float) for sec in sectors]
+    eig = EigenSystem(E_blocks, beta)
 
     ops = set()
     for (p, q, r, s) in keys:

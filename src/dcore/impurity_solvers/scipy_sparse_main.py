@@ -999,6 +999,13 @@ def calc_chiloc_krylov(params, n_flavors, beta, flag_spin_conserve, Ns, eigvals,
     from dcore.impurity_solvers.ed_two_particle import chiloc_ph_krylov, ph_keys
 
     print(f" chi_loc: num_wb={num_wb}, Krylov method (no full diagonalization)", flush=True)
+    # The method needs the lowest eigenstates of each sector that is not computed completely,
+    # including all members of degenerate multiplets. The Lanczos eigensolver (one starting
+    # vector) does not guarantee that.
+    if params.get('eigen_solver') == 'lanczos' and any(eigvals[N].size < hamils[N].shape[0] for N in Ns):
+        print("ERROR: chiloc_method=krylov (or auto for sectors larger than g2_max_block_dim) requires "
+              "eigen_solver=eigsh for sectors that are not diagonalized completely.", file=sys.stderr)
+        sys.exit(1)
     sectors = []
     for N in Ns:
         sectors.append(dict(H=hamils[N], E=np.asarray(eigvals[N]), V=np.asarray(eigvecs[N])))
