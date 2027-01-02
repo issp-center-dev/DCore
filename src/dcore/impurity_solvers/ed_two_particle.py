@@ -82,7 +82,7 @@ class _Progress(object):
 
     def __init__(self, label, n, enabled=True):
         import time
-        self._time = time.time
+        self._time = time.monotonic
         self.label, self.n, self.done, self.enabled = label, n, 0, enabled and n > 0
         self.t0 = self._time()
         self.step = max(1, n // 10)

@@ -888,7 +888,7 @@ def _resident_memory():
 
 
 def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, chiloc=False,
-                       max_elements=4000000, chiloc_num_wb=0):
+                       max_elements=4000000, chiloc_num_wb=0, Ns_diag=None, chunk_arrays=4):
     """
     Rough estimate of the memory (bytes) of the two-particle path with full diagonalization.
 
@@ -896,18 +896,23 @@ def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, c
     itemsize : 8 (real Hamiltonian) or 16 (complex)
     xloc_shape : shape of X_loc of one component, or None if X_loc is not computed
     chiloc, chiloc_num_wb : whether chi_loc is computed, and its number of bosonic frequencies
+    Ns_diag : the sectors that are diagonalized here (default: Ns); the eigenvectors of the others
+              are already in memory
+    chunk_arrays : number of arrays of max_elements complex elements that the Lehmann sums keep at
+                   the same time (about 4 on the box grid, up to about 12 for sparse sampling)
     Returns dict of the parts, 'in use' (the memory of this process now), the peaks of the stages
     ('stage: diagonalization', 'stage: calculation', 'stage: output') and 'peak'
     """
-    d = [int(dims[N]) for N in Ns]
-    sq = [x * x for x in d]
+    Ns_diag = Ns if Ns_diag is None else Ns_diag
+    sq = [int(dims[N]) ** 2 for N in Ns]
     sq_max = max(sq, default=0)
+    sq_diag = [int(dims[N]) ** 2 for N in Ns_diag]
     grid = int(np.prod(xloc_shape)) if xloc_shape is not None else 0
     est = {}
     est['in use'] = _resident_memory()     # Hamiltonians, eigenstates of the main step, ...
-    est['eigenvectors'] = sum(sq) * itemsize
-    # dense Hamiltonian, eigenvectors and LAPACK workspace of the largest sector
-    est['diagonalization'] = 3 * sq_max * itemsize
+    est['eigenvectors'] = sum(sq_diag) * itemsize
+    # dense Hamiltonian, eigenvectors and LAPACK workspace of the largest sector diagonalized here
+    est['diagonalization'] = 3 * max(sq_diag, default=0) * itemsize
     # c^+ (and c for a complex Hamiltonian) in the eigenbasis
     pair = sum(int(dims[N]) * int(dims[N + 1]) for N in Ns if N + 1 in Ns)
     est['operators'] = n_flavors * pair * itemsize * (2 if itemsize == 16 else 1)
@@ -917,7 +922,7 @@ def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, c
     # temporary arrays: dense products of the largest sector (transformation to the eigenbasis),
     # the chunks of the Lehmann sums (bounded by max_elements), the full-grid buffers of one
     # X_loc component, and the kernel of chi_loc (at least the square of the largest sector)
-    est['temporary'] = (3 * sq_max * itemsize + 4 * max_elements * 16 + 3 * grid * 16
+    est['temporary'] = (3 * sq_max * itemsize + chunk_arrays * max_elements * 16 + 3 * grid * 16
                         + (max(max_elements, sq_max) * 16 if chiloc else 0))
     est['stage: diagonalization'] = est['diagonalization']
     est['stage: calculation'] = (est['operators'] + est['chi_loc operators'] + est['X_loc'] + est['chi_loc']
@@ -1006,6 +1011,8 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
     n_keys = len(ph_keys(n_flavors, spin_conserve))
     itemsize = 16 if any((hamils[N] is not None and np.iscomplexobj(hamils[N].data)) or
                          (eigvecs[N] is not None and np.iscomplexobj(eigvecs[N])) for N in Ns) else 8
+    if g2_mode not in (None, 'box', 'sparse'):
+        raise ValueError(f"Invalid g2_mode: {g2_mode}")
     freqs = None
     if g2_mode == 'box':
         xloc_shape = (params['g2_num_wb'], 2 * params['g2_num_wf'], 2 * params['g2_num_wf'])
@@ -1014,8 +1021,10 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         xloc_shape = (freqs.shape[1],)
     else:
         xloc_shape = None
+    Ns_diag = [N for N in Ns if eigvals[N] is None or eigvals[N].size != dims[N]]
     est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0,
-                             chiloc_num_wb=chiloc_num_wb)
+                             chiloc_num_wb=chiloc_num_wb, Ns_diag=Ns_diag,
+                             chunk_arrays=12 if g2_mode == 'sparse' else 4)
     print_g2_memory(est, _available_memory())
 
     # Full diagonalization in each sector

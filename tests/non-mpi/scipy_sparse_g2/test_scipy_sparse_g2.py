@@ -711,6 +711,12 @@ def test_g2_memory_estimate():
     assert estimate_g2_memory(dims, [1, 2, 3], 4, 16, 10)['operators'] == 2 * 4 * 48 * 16
     # no sector
     assert estimate_g2_memory(dims, [], 4, 8, 10)['eigenvectors'] == 0
+    # the eigenvectors of the sectors diagonalized in the main step are already in memory
+    part = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, Ns_diag=[2])
+    assert part['eigenvectors'] == 36 * 8 and part['diagonalization'] == 3 * 36 * 8
+    # sparse sampling keeps more chunks at the same time
+    assert estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, max_elements=100, chunk_arrays=12)['temporary'] \
+        - estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, max_elements=100)['temporary'] == 8 * 100 * 16
     # chi_loc result and its output copy grow with the number of bosonic frequencies
     c1 = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, chiloc=True, max_elements=100, chiloc_num_wb=1)
     c2 = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, chiloc=True, max_elements=100, chiloc_num_wb=10 ** 5)
