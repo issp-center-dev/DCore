@@ -123,7 +123,7 @@ when states within its window may be missing; increase ``exct`` in that case (re
 
 This requires HPhi 4.0.0 or later (pair excitations with ``SpectrumNumOp`` and ``SpectrumNumBra``
 larger than one in the grand-canonical Hubbard model, and ``SpectrumProjectWindow``). With spin-orbit
-coupling, all components (without S_z conservation) are computed. It is not available with the
+coupling, all components (without :math:`S_z` conservation) are computed. It is not available with the
 sector-resolved paths (``DCORE_HPHI_CANONICAL_SECTORS``, ``DCORE_HPHI_FORCE_NE_SECTORS``,
 ``DCORE_HPHI_BRAKET``).
 
@@ -241,7 +241,8 @@ and computes the full :math:`2\,n_\text{orb} \times 2\,n_\text{orb}` self-energy
 including the non-zero cross-spin blocks. This route is cross-validated against
 the independent ``scipy/sparse`` ED solver; the regression test asserts
 agreement below :math:`5\times10^{-3}` on a spin-flip crystal-field model. For a
-spin-orbit impurity, set ``DCORE_HPHI_BRAKET=1``.
+spin-orbit impurity, set ``DCORE_HPHI_BRAKET=1``. (The local susceptibility for ``dcore_bse``,
+see above, needs the grand-canonical path: leave ``DCORE_HPHI_BRAKET`` unset for it.)
 
 ``HPhi`` cannot run the empty (:math:`N_e = 0`) and full
 (:math:`N_e = 2\,n_\text{site}`, where
