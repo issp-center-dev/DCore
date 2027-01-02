@@ -888,13 +888,14 @@ def _resident_memory():
 
 
 def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, chiloc=False,
-                       max_elements=4000000):
+                       max_elements=4000000, chiloc_num_wb=0):
     """
     Rough estimate of the memory (bytes) of the two-particle path with full diagonalization.
 
     dims : dimension of each particle-number sector; Ns : sectors used
     itemsize : 8 (real Hamiltonian) or 16 (complex)
     xloc_shape : shape of X_loc of one component, or None if X_loc is not computed
+    chiloc, chiloc_num_wb : whether chi_loc is computed, and its number of bosonic frequencies
     Returns dict of the parts, 'in use' (the memory of this process now), the peaks of the stages
     ('stage: diagonalization', 'stage: calculation', 'stage: output') and 'peak'
     """
@@ -912,15 +913,17 @@ def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, c
     est['operators'] = n_flavors * pair * itemsize * (2 if itemsize == 16 else 1)
     est['chi_loc operators'] = n_flavors ** 2 * sum(sq) * itemsize if chiloc else 0
     est['X_loc'] = n_keys * grid * 16
+    est['chi_loc'] = n_keys * int(chiloc_num_wb) * 16 if chiloc else 0
     # temporary arrays: dense products of the largest sector (transformation to the eigenbasis),
     # the chunks of the Lehmann sums (bounded by max_elements), the full-grid buffers of one
     # X_loc component, and the kernel of chi_loc (at least the square of the largest sector)
     est['temporary'] = (3 * sq_max * itemsize + 4 * max_elements * 16 + 3 * grid * 16
                         + (max(max_elements, sq_max) * 16 if chiloc else 0))
     est['stage: diagonalization'] = est['diagonalization']
-    est['stage: calculation'] = (est['operators'] + est['chi_loc operators'] + est['X_loc'] + est['temporary'])
-    # output: the array of all X_loc components is made while X_loc is kept
-    est['stage: output'] = est['operators'] + est['chi_loc operators'] + 2 * est['X_loc']
+    est['stage: calculation'] = (est['operators'] + est['chi_loc operators'] + est['X_loc'] + est['chi_loc']
+                                 + est['temporary'])
+    # output: the array of all components is made while the results are kept
+    est['stage: output'] = est['operators'] + est['chi_loc operators'] + 2 * (est['X_loc'] + est['chi_loc'])
     est['peak'] = est['in use'] + est['eigenvectors'] + max(
         est['stage: diagonalization'], est['stage: calculation'], est['stage: output'])
     return est
@@ -932,7 +935,8 @@ def print_g2_memory(est, available):
           flush=True)
     labels = {'in use': 'in use before this step', 'eigenvectors': 'eigenvectors', 'diagonalization': 'diagonalization (largest sector)',
               'operators': 'c^+ in the eigenbasis', 'chi_loc operators': 'c^+ c in the eigenbasis',
-              'X_loc': 'X_loc (result; twice for the output)', 'temporary': 'temporary arrays'}
+              'X_loc': 'X_loc (result; twice for the output)',
+              'chi_loc': 'chi_loc (result; twice for the output)', 'temporary': 'temporary arrays'}
     for key, label in labels.items():
         if est[key] > 0:
             print("   {:<34s} {:10.1f} MiB".format(label, est[key] / mib))
@@ -1010,7 +1014,8 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         xloc_shape = (freqs.shape[1],)
     else:
         xloc_shape = None
-    est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0)
+    est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0,
+                             chiloc_num_wb=chiloc_num_wb)
     print_g2_memory(est, _available_memory())
 
     # Full diagonalization in each sector

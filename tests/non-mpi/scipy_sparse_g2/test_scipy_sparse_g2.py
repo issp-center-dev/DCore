@@ -711,6 +711,27 @@ def test_g2_memory_estimate():
     assert estimate_g2_memory(dims, [1, 2, 3], 4, 16, 10)['operators'] == 2 * 4 * 48 * 16
     # no sector
     assert estimate_g2_memory(dims, [], 4, 8, 10)['eigenvectors'] == 0
+    # chi_loc result and its output copy grow with the number of bosonic frequencies
+    c1 = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, chiloc=True, max_elements=100, chiloc_num_wb=1)
+    c2 = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, chiloc=True, max_elements=100, chiloc_num_wb=10 ** 5)
+    assert c2['chi_loc'] == 10 * 10 ** 5 * 16
+    assert c1['chi_loc'] == 10 * 16
+    assert c2['stage: output'] == c2['operators'] + c2['chi_loc operators'] + 2 * c2['chi_loc']
+    assert c2['peak'] == c2['in use'] + c2['eigenvectors'] + c2['stage: output']
+
+
+def test_g2_memory_warning(capsys):
+    """The warning compares the additional memory with the available memory"""
+    from dcore.impurity_solvers.scipy_sparse_main import print_g2_memory
+    gib = 1024 ** 3
+    keys = ['eigenvectors', 'diagonalization', 'operators', 'chi_loc operators', 'X_loc', 'chi_loc', 'temporary']
+    est = dict({k: 0 for k in keys}, **{'in use': 50 * gib, 'peak': 51 * gib})
+    print_g2_memory(est, 10 * gib)          # 1 GiB more of 10 GiB available: no warning
+    assert "WARNING" not in capsys.readouterr().err
+    print_g2_memory(dict(est, peak=59 * gib), 10 * gib)
+    assert "WARNING" in capsys.readouterr().err
+    print_g2_memory(dict(est, peak=59 * gib), None)
+    assert "WARNING" not in capsys.readouterr().err
 
 
 def test_g2_progress(capsys):
