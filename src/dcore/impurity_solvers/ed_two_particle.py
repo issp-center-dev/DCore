@@ -778,8 +778,11 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
                         "Boltzmann weight {:.2e} > {:.0e} (chiloc_weight_threshold); the states not computed "
                         "may be relevant. Increase n_eigen.".format(
                             sec['H'].shape[0], E[-1], eig_all.weights[b][-1], cut_weight))
-                keep = eig_all.weights[b] >= cut_weight
+                keep = eig_all.weights[b] > cut_weight
                 sec['E'], sec['V'] = E[keep], np.asarray(sec['V'])[:, keep]
+        if all(np.asarray(sec['E']).size == 0 for sec in sectors):
+            raise RuntimeError("chi_loc (Krylov): no state has a Boltzmann weight above chiloc_weight_threshold "
+                               "= {:.0e}; reduce it.".format(cut_weight))
     E_blocks = [np.asarray(sec['E'], dtype=float) for sec in sectors]
     eig = EigenSystem(E_blocks, beta)
 

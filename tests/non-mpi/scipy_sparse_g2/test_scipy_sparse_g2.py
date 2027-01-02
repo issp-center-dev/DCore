@@ -587,6 +587,11 @@ def test_chiloc_krylov_cut_weight(cplx):
     got = chiloc_ph_krylov(beta, trunc, pair_op, keys, num_wb, rtol=1e-12, cut_weight=cut)
     for key in keys:
         assert np.abs(got[key] - ref[key]).max() < 1e-10, key
+    # a cutoff that removes all states
+    one = [dict(t, E=t['E'][:2], V=t['V'][:, :2]) if b == 3 else dict(t, E=t['E'][:0], V=t['V'][:, :0])
+           for b, t in enumerate(trunc)]
+    with pytest.raises(RuntimeError, match="reduce it"):
+        chiloc_ph_krylov(beta, one, pair_op, keys, num_wb, cut_weight=0.99)
 
 
 @pytest.mark.parametrize("method", ["auto", "krylov"])
