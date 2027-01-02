@@ -122,9 +122,10 @@ when states within its window may be missing; increase ``exct`` in that case (re
 ``chiloc_window`` does not recover the missing states).
 
 This requires HPhi 4.0.0 or later (pair excitations with ``SpectrumNumOp`` and ``SpectrumNumBra``
-larger than one in the grand-canonical Hubbard model, and ``SpectrumProjectWindow``). It is not
-available with spin-orbit coupling or with the sector-resolved paths
-(``DCORE_HPHI_CANONICAL_SECTORS``, ``DCORE_HPHI_FORCE_NE_SECTORS``, ``DCORE_HPHI_BRAKET``).
+larger than one in the grand-canonical Hubbard model, and ``SpectrumProjectWindow``). With spin-orbit
+coupling, all components (without S_z conservation) are computed. It is not available with the
+sector-resolved paths (``DCORE_HPHI_CANONICAL_SECTORS``, ``DCORE_HPHI_FORCE_NE_SECTORS``,
+``DCORE_HPHI_BRAKET``).
 
 ::
 

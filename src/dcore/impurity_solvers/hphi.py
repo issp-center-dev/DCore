@@ -920,8 +920,6 @@ class HPhiSolver(SolverBase):
         if not only_chiloc:
             raise NotImplementedError("The HPhi solver computes only chi_loc. "
                                       "Set [bse] calc_only_chiloc = True.")
-        if self.use_spin_orbit:
-            raise NotImplementedError("chi_loc with the HPhi solver is not implemented for spin-orbit coupling.")
         for var in ("DCORE_HPHI_BRAKET", "DCORE_HPHI_CANONICAL_SECTORS", "DCORE_HPHI_FORCE_NE_SECTORS"):
             if os.environ.get(var, "0") == "1":
                 raise RuntimeError(f"chi_loc with the HPhi solver requires the grand-canonical path; unset {var}.")
@@ -950,7 +948,8 @@ class HPhiSolver(SolverBase):
         chiloc = calc_chiloc_pair(self.n_orb, self.beta, num_wb, exct, exec_path,
                                   window=window, env=env, launcher=shlex.split(mpi_prefix),
                                   exct_max=4**(self.n_orb + params_kw.get('n_bath', 0)),
-                                  weight_threshold=params_kw.get('exct_weight_threshold', 1e-3))
+                                  weight_threshold=params_kw.get('exct_weight_threshold', 1e-3),
+                                  spin_conserve=not self.use_spin_orbit)
         print("\nFinish chi_loc calc.")
         return None, chiloc
 

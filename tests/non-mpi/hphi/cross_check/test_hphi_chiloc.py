@@ -69,7 +69,7 @@ def _hamiltonian_from_hphi_input(n_site):
     return H, c, cd, idx
 
 
-def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb):
+def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb, spin_conserve=True):
     E, V = numpy.linalg.eigh(H)
     w = numpy.exp(-beta * (E - E.min()))
     w /= w.sum()
@@ -78,7 +78,7 @@ def _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb):
     dE = E[:, None] - E[None, :]                  # E_m - E_n
     dw = w[None, :] - w[:, None]                  # w_n - w_m
     out = {}
-    for (p, q, r, s) in chiloc_keys(n_orb):
+    for (p, q, r, s) in chiloc_keys(n_orb, spin_conserve):
         A = V.conj().T @ cd[flavor(p)] @ c[flavor(q)] @ V
         B = V.conj().T @ cd[flavor(s)] @ c[flavor(r)] @ V
         AB = A * B.T                              # A_mn B_nm
@@ -160,3 +160,64 @@ def test_chiloc(tmp_path, monkeypatch, capsys, n_orb, n_bath, U, Up, J, hop_im, 
     # X_loc is not supported
     with pytest.raises(NotImplementedError):
         sol.calc_Xloc_ph(None, "mpirun -np 1", 2, num_wb, dict(params, only_chiloc=False))
+
+
+def _kanamori(n_orb, U, Up, J):
+    f = lambda o, s: o + n_orb * s
+    u_mat = numpy.zeros((2 * n_orb,) * 4)
+    for a, b in product(range(n_orb), repeat=2):
+        for s1, s2 in product(range(2), repeat=2):
+            if a == b:
+                if s1 != s2:
+                    u_mat[f(a, s1), f(a, s2), f(a, s1), f(a, s2)] = U
+            else:
+                u_mat[f(a, s1), f(b, s2), f(a, s1), f(b, s2)] = Up
+                u_mat[f(a, s1), f(b, s2), f(b, s1), f(a, s2)] = J
+                if s1 != s2:
+                    u_mat[f(a, s1), f(a, s2), f(b, s1), f(b, s2)] = J
+    return u_mat
+
+
+@pytest.mark.parametrize("n_orb, U, Up, J", [(1, 2.0, 0.0, 0.0), (2, 2.0, 1.2, 0.4)])
+def test_chiloc_spin_orbit(tmp_path, monkeypatch, n_orb, U, Up, J):
+    """Spin-orbit coupling (one block 'ud', spin-mixing one-body terms): all components"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DCORE_HPHI_INTERNAL_LOOP", "1")
+    beta, n_iw, num_wb, n_bath = 5.0, 200, 3, 1
+    nf = 2 * n_orb
+    gf_struct = {'ud': list(range(nf))}
+    # levels, inter-orbital hopping, and spin mixing (flavor = orb + n_orb * spin)
+    h = numpy.diag([-0.8, -1.2][:n_orb] * 2).astype(complex)
+    for o in range(n_orb):
+        h[o, o + n_orb] = 0.25 + 0.1j
+        h[o + n_orb, o] = 0.25 - 0.1j
+    if n_orb == 2:
+        h[0, 1] = h[1, 0] = h[2, 3] = h[3, 2] = 0.3
+    iw = 1j * (2 * numpy.arange(-n_iw, n_iw) + 1) * numpy.pi / beta
+    G0 = make_block_gf(GfImFreq, gf_struct, beta, n_iw)
+    delta = 0.6 ** 2 / (iw - 0.5)
+    for n in range(2 * n_iw):
+        G0['ud'].data[n] = numpy.linalg.inv((iw[n] - delta[n]) * numpy.eye(nf) - h)
+
+    n_site = n_orb + n_bath
+    numpy.random.seed(0)
+    sol = HPhiSolver(beta, gf_struct, _kanamori(n_orb, U, Up, J), n_iw)
+    assert sol.use_spin_orbit
+    sol.set_G0_iw(G0)
+    params = {'exec_path': HPHI, 'n_bath': n_bath, 'exct': 4 ** n_site, 'fit_gtol': 1e-8,
+              'only_chiloc': True, 'save_chiloc': 'default'}
+    xloc, chi = sol.calc_Xloc_ph(None, "mpirun -np 1", 2, num_wb, params)
+    assert xloc is None
+    assert set(chi) == set(chiloc_keys(n_orb, spin_conserve=False))
+
+    H, c, cd, idx = _hamiltonian_from_hphi_input(n_site)
+    # the Hamiltonian mixes the spins
+    assert any(l.split()[1] != l.split()[3] for l in open("trans.def").read().splitlines()[5:])
+    chi_ref = _chiloc_lehmann(H, c, cd, idx, n_orb, beta, num_wb, spin_conserve=False)
+    for k in chi_ref:
+        assert numpy.abs(chi[k] - chi_ref[k]).max() < 1e-6, k
+    # components that vanish without spin-orbit coupling are nonzero
+    spin = lambda f_: f_ // n_orb
+    mixed = [k for k in chi_ref if spin(k[0]) + spin(k[3]) != spin(k[1]) + spin(k[2])]
+    assert max(numpy.abs(chi_ref[k]).max() for k in mixed) > 1e-3
+

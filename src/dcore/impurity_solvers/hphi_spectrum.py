@@ -896,13 +896,14 @@ def _phi1(y):
     return np.where(small, 1.0 + 0.5 * y, np.expm1(y) / np.where(small, 1.0, y))
 
 
-def chiloc_keys(n_orb):
-    """Keys (p, q, r, s) of chi_loc with spin conservation; flavor = orb + n_orb * spin"""
+def chiloc_keys(n_orb, spin_conserve=True):
+    """Keys (p, q, r, s) of chi_loc; flavor = orb + n_orb * spin. With spin_conserve, only those
+    that conserve S_z (as in pomerol2dcore); otherwise all (spin-orbit coupling)."""
     n_flavors = 2 * n_orb
     spin = lambda f: f // n_orb
     return [(p, q, r, s) for p in range(n_flavors) for q in range(n_flavors)
             for r in range(n_flavors) for s in range(n_flavors)
-            if spin(p) + spin(s) == spin(q) + spin(r)]
+            if not spin_conserve or spin(p) + spin(s) == spin(q) + spin(r)]
 
 
 def write_onebody_g_def(path, n_orb):
@@ -970,7 +971,7 @@ def warn_if_chiloc_window_incomplete(energies, beta, window, exct_max, weight_th
 
 def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e-8,
                      header="zvo", output_dir="./output", parent_dir=None, env=None, launcher=None,
-                     exct_max=None, weight_threshold=1e-3):
+                     exct_max=None, weight_threshold=1e-3, spin_conserve=True):
     """
     Compute chi_loc(i Omega_m), m = 0..num_wb-1, from pair-excitation spectra of HPhi.
 
@@ -981,6 +982,7 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
     launcher : list of str prepended to the HPhi command (e.g. the MPI launcher). The runs read
                the eigenvectors of the eigenvalue step, so they must use the same number of MPI
                ranks as that step.
+    spin_conserve : return only the components that conserve S_z (False for spin-orbit coupling)
     exct_max : dimension of the Hilbert space; if given, warn if exct may be too small for the
                window (see warn_if_chiloc_window_incomplete, with weight_threshold).
 
@@ -1088,7 +1090,7 @@ def calc_chiloc_pair(n_orb, beta, num_wb, exct, path_to_HPhi, window=0.1, eta=1e
 
     chi = {}
     iom = 1j * om * np.arange(num_wb)
-    for (p, q, r, s) in chiloc_keys(n_orb):
+    for (p, q, r, s) in chiloc_keys(n_orb, spin_conserve):
         A = to_site_spin(p) + to_site_spin(q)     # (i, s, j, t) of c^+_{i s} c_{j t}
         B = to_site_spin(s) + to_site_spin(r)
         Ad = A[2:] + A[:2]
