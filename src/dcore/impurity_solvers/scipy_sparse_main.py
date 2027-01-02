@@ -877,12 +877,15 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         chiloc_keys.npy, chiloc.npy : keys (n_keys, 4) and data (n_keys, chiloc_num_wb)
     """
     from dcore.impurity_solvers.ed_two_particle import (
-        EigenSystem, BlockOperator, xloc_ph, xloc_ph_box, chiloc_ph, ph_keys)
+        EigenSystem, BlockOperator, xloc_ph, xloc_ph_box, chiloc_ph, chiloc_ph_krylov, ph_keys)
 
     g2_mode = params.get('g2_mode', None)
     chiloc_num_wb = params.get('chiloc_num_wb', 0)
     weight_threshold = params.get('g2_weight_threshold', 1e-10)
     max_block_dim = params.get('g2_max_block_dim', 5000)
+    chiloc_method = params.get('chiloc_method', 'auto')
+    if chiloc_method not in ('auto', 'lehmann', 'krylov'):
+        raise ValueError(f"Invalid chiloc_method: {chiloc_method} (auto, lehmann or krylov)")
 
     print("\nCalculating two-particle quantities...", flush=True)
     timer = Timer(prefix="Time: ")
@@ -899,6 +902,17 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
     Ns = sorted(Ns)
     print(f" Sectors with thermal states: {Ns_thermal}")
     print(f" Sectors used for two-particle quantities: {Ns}")
+
+    # chi_loc only: the Krylov method avoids the full diagonalization
+    if g2_mode is None and chiloc_num_wb > 0:
+        use_krylov = (chiloc_method == 'krylov' or
+                      (chiloc_method == 'auto' and any(dims[N] > max_block_dim for N in Ns)))
+        if use_krylov:
+            calc_chiloc_krylov(params, n_flavors, beta, flag_spin_conserve, Ns, eigvals, eigvecs, hamils,
+                               Cdags, Cs, chiloc_num_wb, weight_threshold)
+            print("\nFinish two-particle quantities", flush=True)
+            timer.print()
+            return
 
     # Full diagonalization in each sector
     E_blocks, U_blocks = [], []
@@ -974,6 +988,34 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
 
     print("\nFinish two-particle quantities", flush=True)
     timer.print()
+
+
+def calc_chiloc_krylov(params, n_flavors, beta, flag_spin_conserve, Ns, eigvals, eigvecs, hamils,
+                       Cdags, Cs, num_wb, weight_threshold):
+    """
+    chi_loc from the computed (lowest n_eigen) eigenstates of the thermal sectors Ns and linear
+    equations (ed_two_particle.chiloc_ph_krylov); no full diagonalization is needed.
+    """
+    from dcore.impurity_solvers.ed_two_particle import chiloc_ph_krylov, ph_keys
+
+    print(f" chi_loc: num_wb={num_wb}, Krylov method (no full diagonalization)", flush=True)
+    sectors = []
+    for N in Ns:
+        sectors.append(dict(H=hamils[N], E=np.asarray(eigvals[N]), V=np.asarray(eigvecs[N])))
+        print(f"  N={N}: {eigvals[N].size} / {hamils[N].shape[0]} eigenstates computed", flush=True)
+
+    def pair_op(b, i, j):
+        N = Ns[b]
+        if N >= 1 and Cs[N, j] is not None and Cdags[N - 1, i] is not None:
+            return Cdags[N - 1, i] @ Cs[N, j]
+        return None
+
+    keys = ph_keys(n_flavors, bool(flag_spin_conserve))
+    chiloc = chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=weight_threshold,
+                              rtol=params.get('chiloc_rtol', 1e-10),
+                              cut_weight=params.get('chiloc_weight_threshold', 1e-6))
+    np.save("chiloc_keys", np.array(keys, dtype=int).reshape(-1, 4))
+    np.save("chiloc", np.array([chiloc[k] for k in keys]))
 
 
 if __name__ == '__main__':

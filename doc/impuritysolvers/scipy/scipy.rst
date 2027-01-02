@@ -51,6 +51,9 @@ Parameters for this solver are as follows:
     # gpu{bool} = False
     # omp_num_threads{int} = 4
     # ncv_omega{int} = 500
+    # chiloc_method{str} = auto
+    # chiloc_rtol{float} = 1e-10
+    # chiloc_weight_threshold{float} = 1e-6
 
 The first two parameters are mandatory. The remaining parameters, which are commented out, are optional.
 
@@ -74,7 +77,10 @@ The table below shows the detailed description of the parameters.
     "gpu", "bool", "False", "If True, the full diagonalization (blocks of dimension up to ``dim_full_diag``) and the Green's function evaluation from their eigenstates run on a CUDA GPU via CuPy. Blocks treated by the sparse solvers stay on the CPU. If CuPy or a usable GPU is not available, a warning is issued and the calculation continues on the CPU. Results agree with the CPU calculation within numerical precision."
     "omp_num_threads", "int", "None", "Number of threads of BLAS/LAPACK (``OMP_NUM_THREADS``) in the solver. If not given, ``OMP_NUM_THREADS`` in the environment is used, or min(number of available cores, 4) if it is not set. A multithreaded BLAS using all cores can be very slow on a node shared with other jobs."
     "g2_weight_threshold", "float", "1e-10", "Only for two-particle quantities. Threshold for the Boltzmann weight. Pairs of eigenstates whose Boltzmann weights are both smaller than this value are skipped. Particle-number sectors without states above this value are regarded as thermally empty. If ``weight_threshold`` is not given explicitly, the same value is also used for the single-particle Green's function computed in the same run."
-    "g2_max_block_dim", "int", "5000", "Only for two-particle quantities. Maximum dimension of a particle-number sector that is fully diagonalized. The calculation stops if a required sector is larger."
+    "g2_max_block_dim", "int", "5000", "Only for two-particle quantities. Maximum dimension of a particle-number sector that is fully diagonalized. The calculation stops if a required sector is larger (except for :math:`\chi^\mathrm{loc}` only with the Krylov method, see ``chiloc_method``)."
+    "chiloc_method", "str", "auto", "Only for :math:`\chi^\mathrm{loc}` without :math:`X^\mathrm{loc}` (``calc_only_chiloc = True``). ``lehmann``: Lehmann representation with full diagonalization. ``krylov``: the computed eigenstates (``n_eigen``) and linear equations, without full diagonalization (see :ref:`scipy_two_particle`). ``auto``: ``krylov`` if a thermal sector is larger than ``g2_max_block_dim``, otherwise ``lehmann``."
+    "chiloc_rtol", "float", "1e-10", "Only for ``chiloc_method = krylov``. Relative tolerance of the iterative solvers."
+    "chiloc_weight_threshold", "float", "1e-6", "Only for ``chiloc_method = krylov``. In a sector that is not computed completely, the computed states with a smaller Boltzmann weight are treated as thermally empty, like the states not computed. The calculation stops if the highest computed state of such a sector has a larger weight; increase ``n_eigen`` in that case."
     "ncv_omega", "int", "500", "Only for the :ref:`real-frequency self-energy <scipy_real_frequency>`. Number of Lanczos steps."
 
 .. _scipy_two_particle:
@@ -94,6 +100,14 @@ The definitions follow ``note/bse.tex`` and are the same as those of the :doc:`p
 The quantities are evaluated from the Lehmann representation using all eigenstates in the particle-number sectors :math:`N_\mathrm{th}-2, \ldots, N_\mathrm{th}+2`, where :math:`N_\mathrm{th}` are the sectors containing thermally occupied states. These sectors are fully diagonalized (see ``g2_max_block_dim``). Terms with vanishing energy denominators (degenerate eigenstates at a vanishing bosonic frequency) are included exactly. No additional input parameter is necessary; the number of frequencies is given in the ``[bse]`` block.
 
 Computational cost grows quickly with the number of bath sites. As a guide, one orbital with three bath sites (256 states) and ``num_wf = 20``, ``num_wb = 5`` takes about half a minute for all spin components on a single node.
+
+If only :math:`\chi^\mathrm{loc}` is computed (``calc_only_chiloc = True``), the full diagonalization can be avoided (``chiloc_method = krylov``, or ``auto`` for sectors larger than ``g2_max_block_dim``). The lowest ``n_eigen`` eigenstates of each thermal sector :math:`C` (computed for the Green's function anyway) are used; the other states are regarded as thermally empty. With the projector :math:`Q` onto the complement of :math:`C`,
+
+.. math::
+
+    \chi^\mathrm{loc} = \chi^\mathrm{loc}_{CC} + \sum_{n \in C} w_n \left[ \langle n | B Q (H - E_n + i\Omega)^{-1} Q A | n \rangle + \langle n | A Q (H - E_n - i\Omega)^{-1} Q B | n \rangle \right],
+
+where :math:`A = c^\dagger_p c_q`, :math:`B = c^\dagger_s c_r`, and :math:`\chi^\mathrm{loc}_{CC}` is the Lehmann sum over the pairs of computed states. The linear equations are solved iteratively (``chiloc_rtol``). Since the states outside :math:`C` lie above the highest computed energy, :math:`\Omega = 0` is regular. In a sector that is not computed completely, the computed states with a Boltzmann weight below ``chiloc_weight_threshold`` are also treated as empty (the states near the cut, whose equations can be ill-conditioned by nearly degenerate states not computed), and the calculation stops if the highest computed state has a larger weight (increase ``n_eigen``).
 
 .. _scipy_real_frequency:
 

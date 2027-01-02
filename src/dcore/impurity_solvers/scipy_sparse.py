@@ -189,6 +189,9 @@ class ScipySolver(SolverBase):
             })
         params_solver['g2_weight_threshold'] = params_kw.get('g2_weight_threshold', 1e-10)
         params_solver['g2_max_block_dim'] = params_kw.get('g2_max_block_dim', 5000)
+        params_solver['chiloc_method'] = params_kw.get('chiloc_method', 'auto')
+        params_solver['chiloc_rtol'] = params_kw.get('chiloc_rtol', 1e-10)
+        params_solver['chiloc_weight_threshold'] = params_kw.get('chiloc_weight_threshold', 1e-6)
         # (*) TypeError: Object of type int64 is not JSON serializable
 
         with open(file_input, "w") as f:
