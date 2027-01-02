@@ -33,7 +33,7 @@ from itertools import product, permutations
 
 from dcore.impurity_solvers.ed_two_particle import (
     BlockOperator, EigenSystem, four_point_gf, four_point_gf_box,
-    xloc_ph, xloc_ph_box, chiloc_ph, ph_keys, ph_frequencies_box)
+    xloc_ph, xloc_ph_box, chiloc_ph, chiloc_ph_krylov, ph_keys, ph_frequencies_box)
 
 
 # ---------------------------------------------------------------------------
@@ -485,6 +485,195 @@ def test_solver_interacting(tmp_path, monkeypatch, n_bath):
     Xn, chin = sol.calc_Xloc_ph_sparse(None, "", freqs_bse, nwb,
                                        dict(params, only_chiloc=True, save_chiloc='False'))
     assert Xn is None and set(chin) == set(keys)
+
+
+def _random_sectors(n_site, seed, cplx, k):
+    """Random model with an interaction on site 0 and spin mixing (sectors by N only)"""
+    import scipy.sparse as sps
+    rng = np.random.default_rng(seed)
+    n_so = 2 * n_site
+    cd = [sps.csr_matrix(m) for m in _fock_cdag(n_so)]
+    c = [m.conj().T.tocsr() for m in cd]
+    h = rng.normal(size=(n_site, n_site)) + (1j * rng.normal(size=(n_site, n_site)) if cplx else 0)
+    h = (h + h.conj().T) / 2
+    H = 0.3 * (cd[0] @ c[n_site] + cd[n_site] @ c[0])
+    for sp_ in range(2):
+        for i, j in product(range(n_site), repeat=2):
+            H = H + h[i, j] * cd[i + n_site * sp_] @ c[j + n_site * sp_]
+    H = sps.csr_matrix(H + 3.0 * (cd[0] @ c[0]) @ (cd[n_site] @ c[n_site]))
+    occ = np.array([bin(st).count("1") for st in range(2 ** n_so)])
+    full, trunc, idx = [], [], []
+    for N in range(n_so + 1):
+        ii = np.flatnonzero(occ == N)
+        Hs = H[ii][:, ii]
+        e, u = scipy.linalg.eigh(Hs.toarray())
+        idx.append(ii)
+        full.append(dict(H=Hs, E=e, V=u))
+        trunc.append(dict(H=Hs, E=e[:k], V=u[:, :k]))
+
+    def pair_op(b, i, j):
+        return (cd[i] @ c[j])[idx[b]][:, idx[b]]
+    keys = [tuple([0, n_site][x] for x in key) for key in ph_keys(2, False)]
+    return full, trunc, pair_op, keys
+
+
+def _chiloc_truncated_ref(beta, full, trunc, pair_op, keys, num_wb):
+    """Lehmann sum over all states with the Boltzmann weights only on the computed (trunc) states"""
+    e_c = np.concatenate([t['E'] for t in trunc])
+    e0 = e_c.min()
+    z = np.exp(-beta * (e_c - e0)).sum()
+    om = 2 * np.pi * np.arange(num_wb) / beta
+    out = {}
+    for (p, q, r, s) in keys:
+        val = np.zeros(num_wb, dtype=complex)
+        ea = eb = 0
+        for b, (f, t) in enumerate(zip(full, trunc)):
+            E, V, k = f['E'], f['V'], t['E'].size
+            inside = np.arange(E.size) < k
+            w = np.where(inside, np.exp(-beta * (E - e0)) / z, 0.0)
+            A = V.conj().T @ (pair_op(b, p, q) @ V)
+            B = V.conj().T @ (pair_op(b, s, r) @ V)
+            AB, dE, dw = A * B.T, E[:, None] - E[None, :], w[None, :] - w[:, None]
+            y = -beta * np.abs(dE)
+            k_in = beta * np.maximum(w[:, None], w[None, :]) * np.where(
+                np.abs(y) < 1e-12, 1.0, np.expm1(y) / np.where(y == 0, 1.0, y))
+            safe = np.abs(dE) > 1e-12
+            k_out = np.where(safe, dw / np.where(safe, dE, 1.0), 0.0)
+            val[0] += np.sum(AB * np.where(inside[:, None] & inside[None, :], k_in, k_out))
+            for iw in range(1, num_wb):
+                val[iw] += np.sum(AB * dw / (1j * om[iw] + dE))
+            ea += np.sum(w * np.diag(A))
+            eb += np.sum(w * np.diag(B))
+        val[0] -= beta * ea * eb
+        out[(p, q, r, s)] = val
+    return out
+
+
+@pytest.mark.parametrize("n_site, beta, k, cplx", [(3, 5.0, 4, False), (3, 5.0, 4, True), (4, 2.0, 6, False)])
+def test_chiloc_krylov(n_site, beta, k, cplx):
+    """The Krylov path of chi_loc is exact given the computed states (the others are empty; no cut_weight)"""
+    num_wb = 4
+    full, trunc, pair_op, keys = _random_sectors(n_site, 1, cplx, k)
+    ref = _chiloc_truncated_ref(beta, full, trunc, pair_op, keys, num_wb)
+    got = chiloc_ph_krylov(beta, trunc, pair_op, keys, num_wb, rtol=1e-12, cut_weight=None)
+    for key in keys:
+        assert np.abs(got[key] - ref[key]).max() < 1e-10, key
+    # with all states computed, it is the Lehmann sum
+    eig = EigenSystem([f['E'] for f in full], beta)
+    quad = {(i, j): [f['V'].conj().T @ (pair_op(b, i, j) @ f['V']) for b, f in enumerate(full)]
+            for i, j in product([0, n_site], repeat=2)}
+    lehmann = chiloc_ph(eig, quad, keys, num_wb)
+    got_full = chiloc_ph_krylov(beta, full, pair_op, keys, num_wb)
+    # the computed states are not enough (cut_weight)
+    with pytest.raises(RuntimeError, match="Increase n_eigen"):
+        chiloc_ph_krylov(beta, trunc, pair_op, keys, num_wb)
+    for key in keys:
+        assert np.abs(got_full[key] - lehmann[key]).max() < 1e-12
+
+
+@pytest.mark.parametrize("cplx", [False, True])
+def test_chiloc_krylov_cut_weight(cplx):
+    """With cut_weight, the computed states of small weight are treated like the states not computed"""
+    beta, num_wb, k = 5.0, 4, 6
+    full, trunc, pair_op, keys = _random_sectors(3, 2, cplx, k)
+    eig = EigenSystem([t['E'] for t in trunc], beta)
+    incomplete = [b for b, t in enumerate(trunc) if t['E'].size < full[b]['E'].size]
+    cut = 1.5 * max(eig.weights[b][-1] for b in incomplete)
+    kept = [t if b not in incomplete else dict(t, E=t['E'][eig.weights[b] >= cut], V=t['V'][:, eig.weights[b] >= cut])
+            for b, t in enumerate(trunc)]
+    n_removed = sum(t['E'].size for t in trunc) - sum(t['E'].size for t in kept)
+    assert n_removed >= 2
+    ref = _chiloc_truncated_ref(beta, full, kept, pair_op, keys, num_wb)
+    got = chiloc_ph_krylov(beta, trunc, pair_op, keys, num_wb, rtol=1e-12, cut_weight=cut)
+    for key in keys:
+        assert np.abs(got[key] - ref[key]).max() < 1e-10, key
+    # a cutoff that removes all states
+    one = [dict(t, E=t['E'][:2], V=t['V'][:, :2]) if b == 3 else dict(t, E=t['E'][:0], V=t['V'][:, :0])
+           for b, t in enumerate(trunc)]
+    with pytest.raises(RuntimeError, match="reduce it"):
+        chiloc_ph_krylov(beta, one, pair_op, keys, num_wb, cut_weight=0.99)
+
+
+@pytest.mark.parametrize("cplx", [False, True])
+def test_chiloc_krylov_approximate_eigenvectors(cplx):
+    """The projected equations are solved as they are, also if V are not exact eigenvectors"""
+    beta, num_wb, k = 5.0, 3, 4
+    full, trunc, pair_op, keys = _random_sectors(3, 3, cplx, k)
+    rng = np.random.default_rng(0)
+    approx = []
+    for t in trunc:
+        V = t['V'] + 1e-3 * rng.normal(size=t['V'].shape)
+        approx.append(dict(t, V=np.linalg.qr(V)[0] if V.shape[1] > 0 else V))
+    got = chiloc_ph_krylov(beta, approx, pair_op, keys, num_wb, rtol=1e-13, cut_weight=None)
+    # reference: chi_CC with these V, plus the resolvent terms by dense solves
+    eig = EigenSystem([t['E'] for t in approx], beta)
+    quad = {(i, j): [t['V'].conj().T @ (pair_op(b, i, j) @ t['V']) for b, t in enumerate(approx)]
+            for i, j in product([0, 3], repeat=2)}
+    ref = chiloc_ph(eig, quad, keys, num_wb)
+    om = 2 * np.pi * np.arange(num_wb) / beta
+    for b, t in enumerate(approx):
+        V, H = t['V'], t['H'].toarray()
+        if V.shape[1] >= H.shape[0]:
+            continue
+        Q = np.eye(H.shape[0]) - V @ V.conj().T
+        for n in range(V.shape[1]):
+            w_n, E_n = eig.weights[b][n], t['E'][n]
+            vec = {(i, j): Q @ (pair_op(b, i, j) @ V[:, n]) for i, j in product([0, 3], repeat=2)}
+            for iw in range(num_wb):
+                R = {sgn: np.linalg.inv(Q @ (H - (E_n - sgn * 1j * om[iw]) * np.eye(H.shape[0])) @ Q
+                                        + np.eye(H.shape[0]) - Q) for sgn in (+1, -1)}
+                for (p, q, r, s_) in keys:
+                    ref[(p, q, r, s_)][iw] += w_n * (np.vdot(vec[(r, s_)], Q @ R[+1] @ vec[(p, q)])
+                                                     + np.vdot(vec[(q, p)], Q @ R[-1] @ vec[(s_, r)]))
+    for key in keys:
+        assert np.abs(got[key] - ref[key]).max() < 1e-9, key
+
+
+@pytest.mark.parametrize("method", ["auto", "krylov"])
+def test_solver_chiloc_krylov(tmp_path, monkeypatch, method):
+    """chi_loc from the solver with few computed eigenstates (no full diagonalization) at low T"""
+    monkeypatch.chdir(tmp_path)
+    beta, nwb = 20.0, 3
+    sol = _make_solver(U=2.0, n_bath=2, beta=beta)
+    # sectors of dimension > 10 by the sparse eigensolver (8 states), and too large for the
+    # full diagonalization of the two-particle path (auto -> Krylov)
+    params = {'n_bath': 2, 'fit_gtol': 1e-8, 'only_chiloc': True, 'dim_full_diag': 10, 'n_eigen': 8,
+              'check_n_eigen': False, 'g2_max_block_dim': 10, 'chiloc_method': method}
+    X, chi = sol.calc_Xloc_ph(None, "", 2, nwb, params)
+    assert X is None
+    assert "Krylov method" in open("stdout.log").read()
+    s = _solve(np.load("h0.in.npy").real, np.load("umat.in.npy").real, beta)
+    keys = ph_keys(2, True)
+    ref = chiloc_ph(s['eig'], s['quad'], keys, nwb)
+    # the computed states with a weight below chiloc_weight_threshold = 1e-6 are treated as empty
+    for k in keys:
+        assert np.abs(chi[k] - ref[k]).max() < 1e-6, k
+
+
+def test_solver_chiloc_krylov_split_multiplet(tmp_path, monkeypatch):
+    """n_eigen = 8 is not enough at beta = 5 (it splits a thermally relevant multiplet of the N = 3 sector)"""
+    monkeypatch.chdir(tmp_path)
+    sol = _make_solver(U=2.0, n_bath=2, beta=5.0)
+    params = {'n_bath': 2, 'fit_gtol': 1e-8, 'only_chiloc': True, 'dim_full_diag': 10, 'n_eigen': 8,
+              'check_n_eigen': False, 'chiloc_method': 'krylov'}
+    with pytest.raises(RuntimeError):
+        sol.calc_Xloc_ph(None, "", 2, 3, params)
+    log = open("stdout.log").read()
+    assert "Increase n_eigen" in log
+
+
+def test_solver_chiloc_krylov_lanczos(tmp_path, monkeypatch):
+    """The Lanczos eigensolver does not guarantee complete multiplets: rejected for the Krylov method"""
+    monkeypatch.chdir(tmp_path)
+    sol = _make_solver(U=2.0, n_bath=2, beta=20.0)
+    params = {'n_bath': 2, 'fit_gtol': 1e-8, 'only_chiloc': True, 'dim_full_diag': 10, 'n_eigen': 8,
+              'check_n_eigen': False, 'chiloc_method': 'krylov', 'eigen_solver': 'lanczos'}
+    with pytest.raises(RuntimeError):
+        sol.calc_Xloc_ph(None, "", 2, 3, params)
+    assert "requires eigen_solver=eigsh" in open("stdout.log").read()
+    # the Lehmann method (full diagonalization of the two-particle path) still works
+    _, chi = sol.calc_Xloc_ph(None, "", 2, 3, dict(params, chiloc_method='lehmann'))
+    assert set(chi) == set(ph_keys(2, True))
 
 
 def test_blas_env(monkeypatch):
