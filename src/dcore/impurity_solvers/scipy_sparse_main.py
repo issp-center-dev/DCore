@@ -895,26 +895,34 @@ def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, c
     dims : dimension of each particle-number sector; Ns : sectors used
     itemsize : 8 (real Hamiltonian) or 16 (complex)
     xloc_shape : shape of X_loc of one component, or None if X_loc is not computed
-    Returns dict of the parts and 'peak'
+    Returns dict of the parts, 'in use' (the memory of this process now), the peaks of the stages
+    ('stage: diagonalization', 'stage: calculation', 'stage: output') and 'peak'
     """
     d = [int(dims[N]) for N in Ns]
     sq = [x * x for x in d]
+    sq_max = max(sq, default=0)
+    grid = int(np.prod(xloc_shape)) if xloc_shape is not None else 0
     est = {}
+    est['in use'] = _resident_memory()     # Hamiltonians, eigenstates of the main step, ...
     est['eigenvectors'] = sum(sq) * itemsize
     # dense Hamiltonian, eigenvectors and LAPACK workspace of the largest sector
-    est['diagonalization'] = 3 * max(sq) * itemsize
+    est['diagonalization'] = 3 * sq_max * itemsize
     # c^+ (and c for a complex Hamiltonian) in the eigenbasis
     pair = sum(int(dims[N]) * int(dims[N + 1]) for N in Ns if N + 1 in Ns)
     est['operators'] = n_flavors * pair * itemsize * (2 if itemsize == 16 else 1)
     est['chi_loc operators'] = n_flavors ** 2 * sum(sq) * itemsize if chiloc else 0
-    est['X_loc result'] = n_keys * int(np.prod(xloc_shape)) * 16 if xloc_shape is not None else 0
-    # temporary arrays: those of the Lehmann sums are bounded by max_elements (a few complex arrays);
-    # dense products of the largest sector while the operators are transformed to the eigenbasis
-    est['temporary'] = 4 * max_elements * 16 + 3 * max(sq) * itemsize
-    # memory already in use (Hamiltonians, eigenstates of the main step, ...)
-    est['in use'] = _resident_memory()
+    est['X_loc'] = n_keys * grid * 16
+    # temporary arrays: dense products of the largest sector (transformation to the eigenbasis),
+    # the chunks of the Lehmann sums (bounded by max_elements), the full-grid buffers of one
+    # X_loc component, and the kernel of chi_loc (at least the square of the largest sector)
+    est['temporary'] = (3 * sq_max * itemsize + 4 * max_elements * 16 + 3 * grid * 16
+                        + (max(max_elements, sq_max) * 16 if chiloc else 0))
+    est['stage: diagonalization'] = est['diagonalization']
+    est['stage: calculation'] = (est['operators'] + est['chi_loc operators'] + est['X_loc'] + est['temporary'])
+    # output: the array of all X_loc components is made while X_loc is kept
+    est['stage: output'] = est['operators'] + est['chi_loc operators'] + 2 * est['X_loc']
     est['peak'] = est['in use'] + est['eigenvectors'] + max(
-        est['diagonalization'], est['operators'] + est['chi_loc operators'] + est['X_loc result'] + est['temporary'])
+        est['stage: diagonalization'], est['stage: calculation'], est['stage: output'])
     return est
 
 
@@ -924,16 +932,18 @@ def print_g2_memory(est, available):
           flush=True)
     labels = {'in use': 'in use before this step', 'eigenvectors': 'eigenvectors', 'diagonalization': 'diagonalization (largest sector)',
               'operators': 'c^+ in the eigenbasis', 'chi_loc operators': 'c^+ c in the eigenbasis',
-              'X_loc result': 'X_loc (result)', 'temporary': 'temporary arrays'}
+              'X_loc': 'X_loc (result; twice for the output)', 'temporary': 'temporary arrays'}
     for key, label in labels.items():
         if est[key] > 0:
             print("   {:<34s} {:10.1f} MiB".format(label, est[key] / mib))
     if available is not None:
-        print(" Available memory: {:.2f} GiB".format(available / gib), flush=True)
-        if est['peak'] > 0.8 * available:
-            print("\n*** WARNING (two-particle quantities): the estimated memory ({:.2f} GiB) exceeds 80% of the\n"
-                  "  available memory ({:.2f} GiB). Reduce n_bath or g2_max_block_dim, or use a node with more\n"
-                  "  memory.\n".format(est['peak'] / gib, available / gib), file=sys.stderr, flush=True)
+        additional = est['peak'] - est['in use']
+        print(" Available memory: {:.2f} GiB (additional memory needed: {:.2f} GiB)".format(
+            available / gib, additional / gib), flush=True)
+        if additional > 0.8 * available:
+            print("\n*** WARNING (two-particle quantities): the estimated additional memory ({:.2f} GiB) exceeds\n"
+                  "  80% of the available memory ({:.2f} GiB). Reduce n_bath or g2_max_block_dim, or use a node\n"
+                  "  with more memory.\n".format(additional / gib, available / gib), file=sys.stderr, flush=True)
 
 
 def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims,
@@ -990,11 +1000,14 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
     # Estimate of the memory
     spin_conserve = bool(flag_spin_conserve)
     n_keys = len(ph_keys(n_flavors, spin_conserve))
-    itemsize = 16 if any(np.iscomplexobj(hamils[N].data) for N in Ns if hamils[N] is not None) else 8
+    itemsize = 16 if any((hamils[N] is not None and np.iscomplexobj(hamils[N].data)) or
+                         (eigvecs[N] is not None and np.iscomplexobj(eigvecs[N])) for N in Ns) else 8
+    freqs = None
     if g2_mode == 'box':
         xloc_shape = (params['g2_num_wb'], 2 * params['g2_num_wf'], 2 * params['g2_num_wf'])
     elif g2_mode == 'sparse':
-        xloc_shape = (np.load(params['g2_file_freqs']).shape[1],)
+        freqs = np.load(params['g2_file_freqs'])   # (3, n): (wb, wf1, wf2) Matsubara indices
+        xloc_shape = (freqs.shape[1],)
     else:
         xloc_shape = None
     est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0)
@@ -1042,7 +1055,6 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         print(f" X_loc: box sampling, num_wf={num_wf}, num_wb={num_wb}, {len(keys)} components", flush=True)
         xloc = xloc_ph_box(eig, cdag, c, keys, num_wf, num_wb, **g2_kwargs)
     elif g2_mode == 'sparse':
-        freqs = np.load(params['g2_file_freqs'])   # (3, n): (wb, wf1, wf2) Matsubara indices
         print(f" X_loc: {freqs.shape[1]} sampling points, {len(keys)} components", flush=True)
         xloc = xloc_ph(eig, cdag, c, keys, freqs[0], freqs[1], freqs[2], **g2_kwargs)
     elif g2_mode is not None:

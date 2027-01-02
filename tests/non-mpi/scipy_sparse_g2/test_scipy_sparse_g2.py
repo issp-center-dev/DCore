@@ -698,12 +698,19 @@ def test_g2_memory_estimate():
     assert est['diagonalization'] == 3 * 36 * 8
     assert est['operators'] == 4 * (4 * 6 + 6 * 4) * 8
     assert est['chi_loc operators'] == 16 * (16 + 36 + 16) * 8
-    assert est['X_loc result'] == 10 * 32 * 16
-    assert est['temporary'] == 4 * 100 * 16 + 3 * 36 * 8
-    assert est['peak'] == est['in use'] + est['eigenvectors'] + (
-        est['operators'] + est['chi_loc operators'] + est['X_loc result'] + est['temporary'])
+    assert est['X_loc'] == 10 * 32 * 16
+    # transformation, chunks, full-grid buffers, chi_loc kernel (max(max_elements, 36))
+    assert est['temporary'] == 3 * 36 * 8 + 4 * 100 * 16 + 3 * 32 * 16 + 100 * 16
+    assert est['stage: output'] == est['operators'] + est['chi_loc operators'] + 2 * est['X_loc']
+    assert est['peak'] == est['in use'] + est['eigenvectors'] + max(
+        est['stage: diagonalization'], est['stage: calculation'], est['stage: output'])
+    # a large X_loc: the output stage (two copies) dominates
+    big = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 100, xloc_shape=(10, 100, 100), max_elements=100)
+    assert big['peak'] == big['in use'] + big['eigenvectors'] + big['stage: output']
     # complex Hamiltonian: c and c^+ are stored separately
     assert estimate_g2_memory(dims, [1, 2, 3], 4, 16, 10)['operators'] == 2 * 4 * 48 * 16
+    # no sector
+    assert estimate_g2_memory(dims, [], 4, 8, 10)['eigenvectors'] == 0
 
 
 def test_g2_progress(capsys):
