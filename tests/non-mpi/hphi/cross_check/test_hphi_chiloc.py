@@ -221,3 +221,48 @@ def test_chiloc_spin_orbit(tmp_path, monkeypatch, n_orb, U, Up, J):
     mixed = [k for k in chi_ref if spin(k[0]) + spin(k[3]) != spin(k[1]) + spin(k[2])]
     assert max(numpy.abs(chi_ref[k]).max() for k in mixed) > 1e-3
 
+
+@pytest.mark.parametrize("mpi", [False, pytest.param(True, marks=pytest.mark.skipif(
+    not MPIRUN, reason="needs DCORE_HPHI_PAIR_MPIRUN"))])
+def test_chiloc_spin_orbit_atomic(tmp_path, monkeypatch, mpi):
+    """Two orbitals with spin-orbit coupling and no bath: the reference Hamiltonian is built here
+    from h and the interaction tensor in DCore's flavor order (orb + n_orb * spin)"""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DCORE_HPHI_INTERNAL_LOOP", "1")
+    beta, n_iw, num_wb, n_orb = 5.0, 4000, 3, 2   # large n_iw: accurate extraction of H0 from G0
+    nf = 2 * n_orb
+    h = numpy.diag([-0.8, -1.2, -0.8, -1.2]).astype(complex)
+    h[0, 3], h[3, 0] = 0.3 + 0.2j, 0.3 - 0.2j     # orbital 0 up <-> orbital 1 down
+    h[1, 2], h[2, 1] = 0.15j, -0.15j             # orbital 1 up <-> orbital 0 down
+    h[0, 1] = h[1, 0] = h[2, 3] = h[3, 2] = 0.2
+    u_mat = _kanamori(n_orb, 2.0, 1.2, 0.4)
+    gf_struct = {'ud': list(range(nf))}
+    iw = 1j * (2 * numpy.arange(-n_iw, n_iw) + 1) * numpy.pi / beta
+    G0 = make_block_gf(GfImFreq, gf_struct, beta, n_iw)
+    for n in range(2 * n_iw):
+        G0['ud'].data[n] = numpy.linalg.inv(iw[n] * numpy.eye(nf) - h)
+    sol = HPhiSolver(beta, gf_struct, u_mat, n_iw)
+    sol.set_G0_iw(G0)
+    params = {'exec_path': HPHI, 'n_bath': 0, 'exct': 4 ** n_orb, 'only_chiloc': True, 'save_chiloc': 'default'}
+    mpirun = "mpirun -np 1"
+    if mpi:
+        mpirun = MPIRUN
+        params.update(n_procs_per_hphi=int(MPIRUN.split()[-1]), omp_num_threads=1)
+    xloc, chi = sol.calc_Xloc_ph(None, mpirun, 2, num_wb, params)
+
+    # H = sum h_ij c^+_i c_j + (1/2) sum U_1234 c^+_1 c^+_2 c_4 c_3, flavor = orb + n_orb * spin
+    c = _fock(nf)
+    cd = [m.T for m in c]
+    H = sum(h[i, j] * cd[i] @ c[j] for i in range(nf) for j in range(nf))
+    for i1, i2, i3, i4 in product(range(nf), repeat=4):
+        if u_mat[i1, i2, i3, i4] != 0:
+            H = H + 0.5 * u_mat[i1, i2, i3, i4] * cd[i1] @ cd[i2] @ c[i4] @ c[i3]
+    chi_ref = _chiloc_lehmann(H, c, cd, lambda site, spin: site + n_orb * spin, n_orb, beta, num_wb,
+                              spin_conserve=False)
+    assert set(chi) == set(chi_ref)
+    for k in chi_ref:
+        assert numpy.abs(chi[k] - chi_ref[k]).max() < 1e-6, k
+    spin = lambda f_: f_ // n_orb
+    mixed = [k for k in chi_ref if spin(k[0]) + spin(k[3]) != spin(k[1]) + spin(k[2])]
+    assert max(numpy.abs(chi_ref[k]).max() for k in mixed) > 1e-3
+
