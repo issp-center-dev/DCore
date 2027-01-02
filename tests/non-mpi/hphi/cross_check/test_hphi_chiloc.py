@@ -208,7 +208,8 @@ def test_chiloc_spin_orbit(tmp_path, monkeypatch, n_orb, U, Up, J):
               'only_chiloc': True, 'save_chiloc': 'default'}
     xloc, chi = sol.calc_Xloc_ph(None, "mpirun -np 1", 2, num_wb, params)
     assert xloc is None
-    assert set(chi) == set(chiloc_keys(n_orb, spin_conserve=False))
+    # all components (independent enumeration)
+    assert set(chi) == set(product(range(2 * n_orb), repeat=4))
 
     H, c, cd, idx = _hamiltonian_from_hphi_input(n_site)
     # the Hamiltonian mixes the spins
@@ -259,7 +260,7 @@ def test_chiloc_spin_orbit_atomic(tmp_path, monkeypatch, mpi):
             H = H + 0.5 * u_mat[i1, i2, i3, i4] * cd[i1] @ cd[i2] @ c[i4] @ c[i3]
     chi_ref = _chiloc_lehmann(H, c, cd, lambda site, spin: site + n_orb * spin, n_orb, beta, num_wb,
                               spin_conserve=False)
-    assert set(chi) == set(chi_ref)
+    assert set(chi) == set(chi_ref) == set(product(range(nf), repeat=4))
     for k in chi_ref:
         assert numpy.abs(chi[k] - chi_ref[k]).max() < 1e-6, k
     spin = lambda f_: f_ // n_orb

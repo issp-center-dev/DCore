@@ -90,3 +90,31 @@ def test_chiloc_window_completeness_threshold(capsys):
     assert warn_if_chiloc_window_incomplete(e, 10.0, 0.6, 16) == [1]
     assert warn_if_chiloc_window_incomplete(e, 10.0, 0.6, 16, weight_threshold=1e-5) == [1, 2]
     assert warn_if_chiloc_window_incomplete(e, 10.0, 0.6, 16, weight_threshold=1e-2) == []
+
+
+def test_chiloc_keys():
+    from itertools import product
+    from dcore.impurity_solvers.hphi_spectrum import chiloc_keys
+    n_orb = 2
+    spin = lambda f: f // n_orb
+    allkeys = set(product(range(2 * n_orb), repeat=4))
+    assert set(chiloc_keys(n_orb, spin_conserve=False)) == allkeys
+    assert set(chiloc_keys(n_orb)) == {k for k in allkeys if spin(k[0]) + spin(k[3]) == spin(k[1]) + spin(k[2])}
+
+
+@pytest.mark.parametrize("gf_struct, spin_conserve", [
+    ({'up': [0], 'down': [0]}, True),
+    ({'ud': [0, 1]}, False),            # spin-orbit coupling
+])
+def test_chiloc_spin_conserve(monkeypatch, gf_struct, spin_conserve):
+    captured = {}
+    monkeypatch.setattr(HPhiSolver, "solve", lambda self, rot, mpirun_command, params_kw: None)
+
+    def fake_chiloc_pair(n_orb, beta, num_wb, exct, path, **kwargs):
+        captured.update(kwargs)
+        return {}
+    monkeypatch.setattr(hphi_module, "calc_chiloc_pair", fake_chiloc_pair)
+    sol = HPhiSolver(10.0, gf_struct, numpy.zeros((2,) * 4), 10)
+    sol.calc_Xloc_ph(None, "mpirun -np 1", 0, 2, dict(exec_path='true', n_bath=1, exct=4, only_chiloc=True))
+    assert captured['spin_conserve'] is spin_conserve
+
