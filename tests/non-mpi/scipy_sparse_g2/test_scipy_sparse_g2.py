@@ -594,6 +594,41 @@ def test_chiloc_krylov_cut_weight(cplx):
         chiloc_ph_krylov(beta, one, pair_op, keys, num_wb, cut_weight=0.99)
 
 
+@pytest.mark.parametrize("cplx", [False, True])
+def test_chiloc_krylov_approximate_eigenvectors(cplx):
+    """The projected equations are solved as they are, also if V are not exact eigenvectors"""
+    beta, num_wb, k = 5.0, 3, 4
+    full, trunc, pair_op, keys = _random_sectors(3, 3, cplx, k)
+    rng = np.random.default_rng(0)
+    approx = []
+    for t in trunc:
+        V = t['V'] + 1e-3 * rng.normal(size=t['V'].shape)
+        approx.append(dict(t, V=np.linalg.qr(V)[0] if V.shape[1] > 0 else V))
+    got = chiloc_ph_krylov(beta, approx, pair_op, keys, num_wb, rtol=1e-13, cut_weight=None)
+    # reference: chi_CC with these V, plus the resolvent terms by dense solves
+    eig = EigenSystem([t['E'] for t in approx], beta)
+    quad = {(i, j): [t['V'].conj().T @ (pair_op(b, i, j) @ t['V']) for b, t in enumerate(approx)]
+            for i, j in product([0, 3], repeat=2)}
+    ref = chiloc_ph(eig, quad, keys, num_wb)
+    om = 2 * np.pi * np.arange(num_wb) / beta
+    for b, t in enumerate(approx):
+        V, H = t['V'], t['H'].toarray()
+        if V.shape[1] >= H.shape[0]:
+            continue
+        Q = np.eye(H.shape[0]) - V @ V.conj().T
+        for n in range(V.shape[1]):
+            w_n, E_n = eig.weights[b][n], t['E'][n]
+            vec = {(i, j): Q @ (pair_op(b, i, j) @ V[:, n]) for i, j in product([0, 3], repeat=2)}
+            for iw in range(num_wb):
+                R = {sgn: np.linalg.inv(Q @ (H - (E_n - sgn * 1j * om[iw]) * np.eye(H.shape[0])) @ Q
+                                        + np.eye(H.shape[0]) - Q) for sgn in (+1, -1)}
+                for (p, q, r, s_) in keys:
+                    ref[(p, q, r, s_)][iw] += w_n * (np.vdot(vec[(r, s_)], Q @ R[+1] @ vec[(p, q)])
+                                                     + np.vdot(vec[(q, p)], Q @ R[-1] @ vec[(s_, r)]))
+    for key in keys:
+        assert np.abs(got[key] - ref[key]).max() < 1e-9, key
+
+
 @pytest.mark.parametrize("method", ["auto", "krylov"])
 def test_solver_chiloc_krylov(tmp_path, monkeypatch, method):
     """chi_loc from the solver with few computed eigenstates (no full diagonalization) at low T"""

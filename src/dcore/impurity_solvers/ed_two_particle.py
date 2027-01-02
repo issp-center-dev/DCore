@@ -806,7 +806,6 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
     n_solves = 0
     for b, sec in enumerate(sectors):
         H, V = sec['H'], sec['V']
-        E_C = E_blocks[b]
         dim = H.shape[0]
         if V.shape[1] >= dim:
             continue            # all states of the sector are computed: chi_CC is exact
@@ -829,13 +828,15 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
             def solve(r, shift, x0=None):
                 """x = Q (H - E_n + shift)^{-1} Q r
 
-                Since V are eigenvectors of H, Q (H - z) Q + P = (H - z) + V diag(1 - (E_C - z)) V^+
-                (z = E_n - shift), which needs one product with V^+ and one with V per iteration.
+                The operator Q (H - z) Q + P (z = E_n - shift) is applied with one projection per side
+                (V is orthonormal): c = V^+ x, q = x - V c, y = (H - z) q, result = y - V (V^+ y - c).
+                It does not assume that V are exact eigenvectors of H.
                 """
-                d = 1.0 - (E_C - E_n + shift)
-
                 def matvec(x):
-                    return H @ x - (E_n - shift) * x + V @ (d * (Vh @ x))
+                    c_ = Vh @ x
+                    q = x - V @ c_
+                    y = H @ q - (E_n - shift) * q
+                    return y - V @ (Vh @ y - c_)
                 L = spla.LinearOperator((dim, dim), matvec=matvec, dtype=dtype)
                 if shift == 0:
                     x, info = _krylov_solve(spla.cg, L, r, x0, rtol, maxiter)
