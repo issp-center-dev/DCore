@@ -68,12 +68,34 @@ exact for any energy difference.  Since every term carries the weight w_k of a
 pair state, pairs in which both states are thermally negligible are skipped.
 """
 
+import sys
+
 import numpy as np
 from itertools import permutations
 
 
 # --------------------------------------------------------------------------
 # Data structures
+
+class _Progress(object):
+    """Print the progress and the estimated remaining time about every 10% of n items"""
+
+    def __init__(self, label, n, enabled=True):
+        import time
+        self._time = time.monotonic
+        self.label, self.n, self.done, self.enabled = label, n, 0, enabled and n > 0
+        self.t0 = self._time()
+        self.step = max(1, n // 10)
+
+    def update(self):
+        self.done += 1
+        if not self.enabled or (self.done % self.step != 0 and self.done != self.n):
+            return
+        elapsed = self._time() - self.t0
+        remaining = elapsed / self.done * (self.n - self.done)
+        print("  {}: {}/{} done, elapsed {:.1f} s, remaining about {:.1f} s".format(
+            self.label, self.done, self.n, elapsed, remaining), flush=True)
+
 
 class BlockOperator(object):
     """
@@ -623,10 +645,12 @@ def xloc_ph(eig, cdag, c, keys, wb, wf1, wf2, **kwargs):
     m_nup = 2 * np.asarray(wf2).ravel() + 1
     m_om = 2 * wb
     freqs = np.array([-m_nu, m_nu + m_om, -m_nup - m_om])
+    progress = _Progress("X_loc components", len(keys), kwargs.pop('progress', False))
     out = {}
     for (p, q, r, s) in keys:
         F = four_point_gf(eig, [cdag[p], c[q], cdag[s], c[r]], freqs, **kwargs)
         out[(p, q, r, s)] = (F / eig.beta).reshape(shape)
+        progress.update()
     return out
 
 
@@ -643,10 +667,12 @@ def xloc_ph_box(eig, cdag, c, keys, num_wf, num_wb, **kwargs):
     m_om = 2 * np.arange(num_wb)
     # A1 = c^+_p: -nu,  A2 = c_q: nu + Omega,  A3 = c^+_s: -nu' - Omega,  A4 = c_r
     forms = [(-1, 0, 0), (1, 0, 1), (0, -1, -1)]
+    progress = _Progress("X_loc components", len(keys), kwargs.pop('progress', False))
     out = {}
     for (p, q, r, s) in keys:
         F = four_point_gf_box(eig, [cdag[p], c[q], cdag[s], c[r]], forms, m_nu, m_nu, m_om, **kwargs)
         out[(p, q, r, s)] = F / eig.beta
+        progress.update()
     return out
 
 
@@ -705,6 +731,188 @@ def chiloc_ph(eig, quad, keys, num_wb, max_elements=4000000):
 
     for (p, q, r, s) in keys:
         out[(p, q, r, s)][0] -= beta * expval(quad[(p, q)]) * expval(quad[(s, r)])
+    return out
+
+
+def _krylov_solve(solver, A, b, x0, rtol, maxiter):
+    """scipy.sparse.linalg solver with a relative tolerance (keyword 'rtol' or, before SciPy 1.12, 'tol')"""
+    import inspect
+    kw = {'rtol': rtol} if 'rtol' in inspect.signature(solver).parameters else {'tol': rtol}
+    return solver(A, b, x0=x0, atol=0.0, maxiter=maxiter, **kw)
+
+
+def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-10,
+                     rtol=1e-10, maxiter=None, max_elements=4000000, cut_weight=1e-6, progress=False):
+    """
+    Local susceptibility chi_loc (connected part, see chiloc_ph) from the computed low-lying
+    eigenstates of each particle-number sector and linear equations for the rest.
+
+    Let C be the computed eigenstates of a sector and Q = 1 - sum_{m in C} |m><m| the projector
+    onto their complement. The states outside C are treated as thermally empty. Then
+
+        chi = chi_CC
+              + sum_{n in C} w_n [ <n| B Q (H - E_n + i Omega)^{-1} Q A |n>
+                                  + <n| A Q (H - E_n - i Omega)^{-1} Q B |n> ],
+
+    with A = c^+_p c_q and B = c^+_s c_r, where chi_CC is the Lehmann sum (chiloc_ph) over the
+    pairs of computed states, including the disconnected part. The resolvents act on the
+    complement of C only, whose energies are above the highest computed one (the eigenstates are
+    the lowest ones of the sector), so Omega = 0 is regular. The vectors are projected with Q
+    (twice) before and after each solve.
+
+    Parameters
+    ----------
+    sectors : list of dict with
+        'H' : sparse Hamiltonian of the sector (Fock basis)
+        'E' : computed (lowest) eigen-energies, sorted
+        'V' : eigenvectors, shape (dim, len(E))
+    pair_op : function (b, i, j) -> sparse matrix of c^+_i c_j in sector b (Fock basis) or None
+    keys : list of (p, q, r, s)
+    weight_threshold : states with a smaller Boltzmann weight are not used as initial states
+    rtol, maxiter : of the iterative solvers (conjugate gradient at Omega = 0, BiCGSTAB
+                    otherwise, with GMRES as fallback)
+    cut_weight : in a sector that is not computed completely, the computed states with a Boltzmann
+                 weight below cut_weight are removed from C, i.e., treated like the states not computed
+                 (the states near the cut, whose equations at Omega = 0 may be ill-conditioned by nearly
+                 degenerate states not computed); an error is raised if the highest computed state of
+                 such a sector has a larger weight (the states not computed may then be relevant).
+                 None: all computed states are used and there is no check.
+    progress : print the progress and the estimated remaining time
+
+    Returns
+    -------
+    dict : key -> complex array of shape (num_wb,)
+    """
+    import scipy.sparse.linalg as spla
+
+    om = 2 * np.pi * np.arange(num_wb) / beta
+
+    # In a sector not computed completely, the computed states with a weight below cut_weight are
+    # removed from C, i.e., treated like the states not computed (their pairs with the states kept
+    # are then in the resolvent terms). The weights within C remain Boltzmann weights, as assumed by
+    # the Lehmann sum (chiloc_ph) at Omega = 0.
+    sectors = [dict(sec) for sec in sectors]
+    if cut_weight is not None:
+        eig_all = EigenSystem([np.asarray(sec['E'], dtype=float) for sec in sectors], beta)
+        for b, sec in enumerate(sectors):
+            E = np.asarray(sec['E'], dtype=float)
+            if 0 < E.size < sec['H'].shape[0]:
+                if eig_all.weights[b][-1] > cut_weight:
+                    raise RuntimeError(
+                        "chi_loc (Krylov): the highest computed eigenstate of a sector (dim {}, E = {}) has the "
+                        "Boltzmann weight {:.2e} > {:.0e} (chiloc_weight_threshold); the states not computed "
+                        "may be relevant. Increase n_eigen.".format(
+                            sec['H'].shape[0], E[-1], eig_all.weights[b][-1], cut_weight))
+                keep = eig_all.weights[b] > cut_weight
+                sec['E'], sec['V'] = E[keep], np.asarray(sec['V'])[:, keep]
+        if all(np.asarray(sec['E']).size == 0 for sec in sectors):
+            raise RuntimeError("chi_loc (Krylov): no state has a Boltzmann weight above chiloc_weight_threshold "
+                               "= {:.0e}; reduce it.".format(cut_weight))
+    E_blocks = [np.asarray(sec['E'], dtype=float) for sec in sectors]
+    eig = EigenSystem(E_blocks, beta)
+
+    ops = set()
+    for (p, q, r, s) in keys:
+        ops.update([(p, q), (s, r), (q, p), (r, s)])
+    ops = sorted(ops)
+
+    # chi over the pairs of computed states
+    quad = {}
+    for (i, j) in ops:
+        quad[(i, j)] = []
+        for b, sec in enumerate(sectors):
+            A = pair_op(b, i, j)
+            V = sec['V']
+            quad[(i, j)].append(np.zeros((V.shape[1],) * 2) if A is None else V.conj().T @ (A @ V))
+    out = chiloc_ph(eig, quad, keys, num_wb, max_elements=max_elements)
+    if num_wb == 0:
+        return out
+
+    n_solves = 0
+    n_initial = sum(int(np.count_nonzero(eig.weights[b] > weight_threshold)) for b, sec in enumerate(sectors)
+                    if sec['V'].shape[1] < sec['H'].shape[0])
+    progress = _Progress("chi_loc (Krylov) initial states", n_initial, progress)
+    for b, sec in enumerate(sectors):
+        H, V = sec['H'], sec['V']
+        dim = H.shape[0]
+        if V.shape[1] >= dim:
+            continue            # all states of the sector are computed: chi_CC is exact
+        dtype = np.result_type(H.dtype, V.dtype, complex)
+        Vh = V.conj().T
+
+        def project(x):
+            for _ in range(2):
+                x = x - V @ (V.conj().T @ x)
+            return x
+
+        for n in np.flatnonzero(eig.weights[b] > weight_threshold):
+            E_n, v_n = E_blocks[b][n], V[:, n]
+            # Q c^+_i c_j |n>
+            rhs = {}
+            for (i, j) in ops:
+                A = pair_op(b, i, j)
+                rhs[(i, j)] = None if A is None else project(A @ v_n)
+
+            def solve(r, shift, x0=None):
+                """x = Q (H - E_n + shift)^{-1} Q r
+
+                The operator Q (H - z) Q + P (z = E_n - shift) is applied with one projection per side
+                (V is orthonormal): c = V^+ x, q = x - V c, y = (H - z) q, result = y - V (V^+ y - c).
+                It does not assume that V are exact eigenvectors of H.
+                """
+                def matvec(x):
+                    c_ = Vh @ x
+                    q = x - V @ c_
+                    y = H @ q - (E_n - shift) * q
+                    return y - V @ (Vh @ y - c_)
+                L = spla.LinearOperator((dim, dim), matvec=matvec, dtype=dtype)
+                if shift == 0:
+                    x, info = _krylov_solve(spla.cg, L, r, x0, rtol, maxiter)
+                else:
+                    x, info = _krylov_solve(spla.bicgstab, L, r, x0, rtol, maxiter)
+                    if info != 0:
+                        x, info = _krylov_solve(spla.gmres, L, r, x, rtol, maxiter)
+                if info != 0:
+                    hint = ("" if shift != 0 else
+                            " At Omega = 0 this typically means that a state not computed is (nearly) "
+                            "degenerate with the computed state E_n, e.g., the cut at n_eigen splits a "
+                            "multiplet. Increase n_eigen so that the multiplets at the cut are complete.")
+                    raise RuntimeError("chi_loc (Krylov): the iterative solver did not converge "
+                                       "(info={}, E_n={}, shift={}).{}".format(info, E_n, shift, hint))
+                return project(x)
+
+            # X[(i, j)][iw, sign] = Q (H - E_n + sign i Omega)^{-1} Q c^+_i c_j |n>
+            # For real H and vectors, the solution for -i Omega is the complex conjugate of that for
+            # +i Omega. The solution for the previous frequency is the initial guess.
+            X = {}
+            for key_op, r in rhs.items():
+                if r is None or not np.any(r):
+                    X[key_op] = None
+                    continue
+                real = np.isrealobj(H) and np.isrealobj(r)
+                X[key_op] = {}
+                x_prev = {}
+                for iw in range(num_wb):
+                    for sign in ((+1,) if iw == 0 or real else (+1, -1)):
+                        x0 = x_prev.get(sign, x_prev.get(+1))
+                        X[key_op][iw, sign] = solve(r.astype(dtype), sign * 1j * om[iw], x0)
+                        x_prev[sign] = X[key_op][iw, sign]
+                        n_solves += 1
+                    if iw > 0 and real:
+                        X[key_op][iw, -1] = X[key_op][iw, +1].conj()
+            w_n = eig.weights[b][n]
+            for (p, q, r, s) in keys:
+                val = out[(p, q, r, s)]
+                xa, xb = X[(p, q)], X[(s, r)]
+                ra, rb = rhs[(r, s)], rhs[(q, p)]     # Q B^+ |n>, Q A^+ |n>
+                for iw in range(num_wb):
+                    sm = +1 if iw == 0 else -1
+                    if xa is not None and ra is not None:
+                        val[iw] += w_n * np.vdot(ra, xa[iw, +1])
+                    if xb is not None and rb is not None:
+                        val[iw] += w_n * np.vdot(rb, xb[iw, sm])
+            progress.update()
+    print(" chi_loc (Krylov): {} linear solves".format(n_solves), flush=True)
     return out
 
 

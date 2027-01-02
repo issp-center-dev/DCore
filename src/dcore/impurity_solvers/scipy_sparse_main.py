@@ -863,6 +863,99 @@ def main():
     # ----------------------------------------------------------------
 
 
+def _available_memory():
+    """Available memory in bytes (MemAvailable of /proc/meminfo), or None"""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _resident_memory():
+    """Resident memory of this process in bytes (VmRSS of /proc/self/status), or 0"""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, chiloc=False,
+                       max_elements=4000000, chiloc_num_wb=0, Ns_diag=None, chunk_arrays=12):
+    """
+    Rough estimate of the memory (bytes) of the two-particle path with full diagonalization.
+
+    dims : dimension of each particle-number sector; Ns : sectors used
+    itemsize : 8 (real Hamiltonian) or 16 (complex)
+    xloc_shape : shape of X_loc of one component, or None if X_loc is not computed
+    chiloc, chiloc_num_wb : whether chi_loc is computed, and its number of bosonic frequencies
+    Ns_diag : the sectors that are diagonalized here (default: Ns); the eigenvectors of the others
+              are already in memory
+    chunk_arrays : number of arrays of max_elements complex elements that the Lehmann sums keep at
+                   the same time (up to about 12; the box grid uses the same routine as sparse
+                   sampling for coincident frequencies)
+    Returns dict of the parts, 'in use' (the memory of this process now), the peaks of the stages
+    ('stage: diagonalization', 'stage: calculation', 'stage: output') and 'peak'
+    """
+    Ns_diag = Ns if Ns_diag is None else Ns_diag
+    sq = [int(dims[N]) ** 2 for N in Ns]
+    sq_max = max(sq, default=0)
+    sq_diag = [int(dims[N]) ** 2 for N in Ns_diag]
+    grid = int(np.prod(xloc_shape)) if xloc_shape is not None else 0
+    est = {}
+    est['in use'] = _resident_memory()     # Hamiltonians, eigenstates of the main step, ...
+    est['eigenvectors'] = sum(sq_diag) * itemsize
+    # dense Hamiltonian, eigenvectors and LAPACK workspace of the largest sector diagonalized here
+    est['diagonalization'] = 3 * max(sq_diag, default=0) * itemsize
+    # c^+ (and c for a complex Hamiltonian) in the eigenbasis
+    pair = sum(int(dims[N]) * int(dims[N + 1]) for N in Ns if N + 1 in Ns)
+    est['operators'] = n_flavors * pair * itemsize * (2 if itemsize == 16 else 1)
+    est['chi_loc operators'] = n_flavors ** 2 * sum(sq) * itemsize if chiloc else 0
+    est['X_loc'] = n_keys * grid * 16
+    est['chi_loc'] = n_keys * int(chiloc_num_wb) * 16 if chiloc else 0
+    # temporary arrays: dense products of the largest sector (transformation to the eigenbasis),
+    # the chunks of the Lehmann sums (bounded by max_elements), the full-grid buffers of one
+    # X_loc component, and the kernel of chi_loc (at least the square of the largest sector)
+    est['temporary'] = (3 * sq_max * itemsize + chunk_arrays * max_elements * 16 + 3 * grid * 16
+                        + (max(max_elements, sq_max) * 16 if chiloc else 0))
+    est['stage: diagonalization'] = est['diagonalization']
+    est['stage: calculation'] = (est['operators'] + est['chi_loc operators'] + est['X_loc'] + est['chi_loc']
+                                 + est['temporary'])
+    # output: the array of all components is made while the results are kept
+    est['stage: output'] = est['operators'] + est['chi_loc operators'] + 2 * (est['X_loc'] + est['chi_loc'])
+    est['peak'] = est['in use'] + est['eigenvectors'] + max(
+        est['stage: diagonalization'], est['stage: calculation'], est['stage: output'])
+    return est
+
+
+def print_g2_memory(est, available):
+    gib, mib = 1024 ** 3, 1024 ** 2
+    print(" Estimated memory of the two-particle step (rough): {:.2f} GiB".format(est['peak'] / gib),
+          flush=True)
+    labels = {'in use': 'in use before this step', 'eigenvectors': 'eigenvectors', 'diagonalization': 'diagonalization (largest sector)',
+              'operators': 'c^+ in the eigenbasis', 'chi_loc operators': 'c^+ c in the eigenbasis',
+              'X_loc': 'X_loc (result; twice for the output)',
+              'chi_loc': 'chi_loc (result; twice for the output)', 'temporary': 'temporary arrays'}
+    for key, label in labels.items():
+        if est[key] > 0:
+            print("   {:<34s} {:10.1f} MiB".format(label, est[key] / mib))
+    if available is not None:
+        additional = est['peak'] - est['in use']
+        print(" Available memory: {:.2f} GiB (additional memory needed: {:.2f} GiB)".format(
+            available / gib, additional / gib), flush=True)
+        if additional > 0.8 * available:
+            print("\n*** WARNING (two-particle quantities): the estimated additional memory ({:.2f} GiB) exceeds\n"
+                  "  80% of the available memory ({:.2f} GiB). Reduce n_bath or g2_max_block_dim, or use a node\n"
+                  "  with more memory.\n".format(additional / gib, available / gib), file=sys.stderr, flush=True)
+
+
 def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims,
                       particle_numbers, eigvals, eigvecs, hamils, Cdags, Cs):
     """
@@ -877,12 +970,15 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         chiloc_keys.npy, chiloc.npy : keys (n_keys, 4) and data (n_keys, chiloc_num_wb)
     """
     from dcore.impurity_solvers.ed_two_particle import (
-        EigenSystem, BlockOperator, xloc_ph, xloc_ph_box, chiloc_ph, ph_keys)
+        EigenSystem, BlockOperator, xloc_ph, xloc_ph_box, chiloc_ph, chiloc_ph_krylov, ph_keys)
 
     g2_mode = params.get('g2_mode', None)
     chiloc_num_wb = params.get('chiloc_num_wb', 0)
     weight_threshold = params.get('g2_weight_threshold', 1e-10)
     max_block_dim = params.get('g2_max_block_dim', 5000)
+    chiloc_method = params.get('chiloc_method', 'auto')
+    if chiloc_method not in ('auto', 'lehmann', 'krylov'):
+        raise ValueError(f"Invalid chiloc_method: {chiloc_method} (auto, lehmann or krylov)")
 
     print("\nCalculating two-particle quantities...", flush=True)
     timer = Timer(prefix="Time: ")
@@ -899,6 +995,37 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
     Ns = sorted(Ns)
     print(f" Sectors with thermal states: {Ns_thermal}")
     print(f" Sectors used for two-particle quantities: {Ns}")
+
+    # chi_loc only: the Krylov method avoids the full diagonalization
+    if g2_mode is None and chiloc_num_wb > 0:
+        use_krylov = (chiloc_method == 'krylov' or
+                      (chiloc_method == 'auto' and any(dims[N] > max_block_dim for N in Ns)))
+        if use_krylov:
+            calc_chiloc_krylov(params, n_flavors, beta, flag_spin_conserve, Ns, eigvals, eigvecs, hamils,
+                               Cdags, Cs, chiloc_num_wb, weight_threshold)
+            print("\nFinish two-particle quantities", flush=True)
+            timer.print()
+            return
+
+    # Estimate of the memory
+    spin_conserve = bool(flag_spin_conserve)
+    n_keys = len(ph_keys(n_flavors, spin_conserve))
+    itemsize = 16 if any((hamils[N] is not None and np.iscomplexobj(hamils[N].data)) or
+                         (eigvecs[N] is not None and np.iscomplexobj(eigvecs[N])) for N in Ns) else 8
+    if g2_mode not in (None, 'box', 'sparse'):
+        raise ValueError(f"Invalid g2_mode: {g2_mode}")
+    freqs = None
+    if g2_mode == 'box':
+        xloc_shape = (params['g2_num_wb'], 2 * params['g2_num_wf'], 2 * params['g2_num_wf'])
+    elif g2_mode == 'sparse':
+        freqs = np.load(params['g2_file_freqs'])   # (3, n): (wb, wf1, wf2) Matsubara indices
+        xloc_shape = (freqs.shape[1],)
+    else:
+        xloc_shape = None
+    Ns_diag = [N for N in Ns if eigvals[N] is None or eigvals[N].size != dims[N]]
+    est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0,
+                             chiloc_num_wb=chiloc_num_wb, Ns_diag=Ns_diag)
+    print_g2_memory(est, _available_memory())
 
     # Full diagonalization in each sector
     E_blocks, U_blocks = [], []
@@ -932,9 +1059,8 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         cdag.append(BlockOperator(mats))
     c = [op.dagger() for op in cdag]
 
-    spin_conserve = bool(flag_spin_conserve)
     keys = ph_keys(n_flavors, spin_conserve)
-    g2_kwargs = dict(weight_threshold=weight_threshold)
+    g2_kwargs = dict(weight_threshold=weight_threshold, progress=True)
 
     # X_loc
     if g2_mode == 'box':
@@ -943,7 +1069,6 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         print(f" X_loc: box sampling, num_wf={num_wf}, num_wb={num_wb}, {len(keys)} components", flush=True)
         xloc = xloc_ph_box(eig, cdag, c, keys, num_wf, num_wb, **g2_kwargs)
     elif g2_mode == 'sparse':
-        freqs = np.load(params['g2_file_freqs'])   # (3, n): (wb, wf1, wf2) Matsubara indices
         print(f" X_loc: {freqs.shape[1]} sampling points, {len(keys)} components", flush=True)
         xloc = xloc_ph(eig, cdag, c, keys, freqs[0], freqs[1], freqs[2], **g2_kwargs)
     elif g2_mode is not None:
@@ -974,6 +1099,42 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
 
     print("\nFinish two-particle quantities", flush=True)
     timer.print()
+
+
+def calc_chiloc_krylov(params, n_flavors, beta, flag_spin_conserve, Ns, eigvals, eigvecs, hamils,
+                       Cdags, Cs, num_wb, weight_threshold):
+    """
+    chi_loc from the computed (lowest n_eigen) eigenstates of the thermal sectors Ns and linear
+    equations (ed_two_particle.chiloc_ph_krylov); no full diagonalization is needed.
+    """
+    from dcore.impurity_solvers.ed_two_particle import chiloc_ph_krylov, ph_keys
+
+    print(f" chi_loc: num_wb={num_wb}, Krylov method (no full diagonalization)", flush=True)
+    # The method needs the lowest eigenstates of each sector that is not computed completely,
+    # including all members of degenerate multiplets. The Lanczos eigensolver (one starting
+    # vector) does not guarantee that.
+    if params.get('eigen_solver') == 'lanczos' and any(eigvals[N].size < hamils[N].shape[0] for N in Ns):
+        print("ERROR: chiloc_method=krylov (or auto for sectors larger than g2_max_block_dim) requires "
+              "eigen_solver=eigsh for sectors that are not diagonalized completely.", file=sys.stderr)
+        sys.exit(1)
+    sectors = []
+    for N in Ns:
+        sectors.append(dict(H=hamils[N], E=np.asarray(eigvals[N]), V=np.asarray(eigvecs[N])))
+        print(f"  N={N}: {eigvals[N].size} / {hamils[N].shape[0]} eigenstates computed", flush=True)
+
+    def pair_op(b, i, j):
+        N = Ns[b]
+        if N >= 1 and Cs[N, j] is not None and Cdags[N - 1, i] is not None:
+            return Cdags[N - 1, i] @ Cs[N, j]
+        return None
+
+    keys = ph_keys(n_flavors, bool(flag_spin_conserve))
+    chiloc = chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=weight_threshold,
+                              progress=True,
+                              rtol=params.get('chiloc_rtol', 1e-10),
+                              cut_weight=params.get('chiloc_weight_threshold', 1e-6))
+    np.save("chiloc_keys", np.array(keys, dtype=int).reshape(-1, 4))
+    np.save("chiloc", np.array([chiloc[k] for k in keys]))
 
 
 if __name__ == '__main__':
