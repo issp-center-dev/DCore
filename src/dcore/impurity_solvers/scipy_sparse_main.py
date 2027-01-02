@@ -863,6 +863,79 @@ def main():
     # ----------------------------------------------------------------
 
 
+def _available_memory():
+    """Available memory in bytes (MemAvailable of /proc/meminfo), or None"""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _resident_memory():
+    """Resident memory of this process in bytes (VmRSS of /proc/self/status), or 0"""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
+
+
+def estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape=None, chiloc=False,
+                       max_elements=4000000):
+    """
+    Rough estimate of the memory (bytes) of the two-particle path with full diagonalization.
+
+    dims : dimension of each particle-number sector; Ns : sectors used
+    itemsize : 8 (real Hamiltonian) or 16 (complex)
+    xloc_shape : shape of X_loc of one component, or None if X_loc is not computed
+    Returns dict of the parts and 'peak'
+    """
+    d = [int(dims[N]) for N in Ns]
+    sq = [x * x for x in d]
+    est = {}
+    est['eigenvectors'] = sum(sq) * itemsize
+    # dense Hamiltonian, eigenvectors and LAPACK workspace of the largest sector
+    est['diagonalization'] = 3 * max(sq) * itemsize
+    # c^+ (and c for a complex Hamiltonian) in the eigenbasis
+    pair = sum(int(dims[N]) * int(dims[N + 1]) for N in Ns if N + 1 in Ns)
+    est['operators'] = n_flavors * pair * itemsize * (2 if itemsize == 16 else 1)
+    est['chi_loc operators'] = n_flavors ** 2 * sum(sq) * itemsize if chiloc else 0
+    est['X_loc result'] = n_keys * int(np.prod(xloc_shape)) * 16 if xloc_shape is not None else 0
+    # temporary arrays: those of the Lehmann sums are bounded by max_elements (a few complex arrays);
+    # dense products of the largest sector while the operators are transformed to the eigenbasis
+    est['temporary'] = 4 * max_elements * 16 + 3 * max(sq) * itemsize
+    # memory already in use (Hamiltonians, eigenstates of the main step, ...)
+    est['in use'] = _resident_memory()
+    est['peak'] = est['in use'] + est['eigenvectors'] + max(
+        est['diagonalization'], est['operators'] + est['chi_loc operators'] + est['X_loc result'] + est['temporary'])
+    return est
+
+
+def print_g2_memory(est, available):
+    gib, mib = 1024 ** 3, 1024 ** 2
+    print(" Estimated memory of the two-particle step (rough): {:.2f} GiB".format(est['peak'] / gib),
+          flush=True)
+    labels = {'in use': 'in use before this step', 'eigenvectors': 'eigenvectors', 'diagonalization': 'diagonalization (largest sector)',
+              'operators': 'c^+ in the eigenbasis', 'chi_loc operators': 'c^+ c in the eigenbasis',
+              'X_loc result': 'X_loc (result)', 'temporary': 'temporary arrays'}
+    for key, label in labels.items():
+        if est[key] > 0:
+            print("   {:<34s} {:10.1f} MiB".format(label, est[key] / mib))
+    if available is not None:
+        print(" Available memory: {:.2f} GiB".format(available / gib), flush=True)
+        if est['peak'] > 0.8 * available:
+            print("\n*** WARNING (two-particle quantities): the estimated memory ({:.2f} GiB) exceeds 80% of the\n"
+                  "  available memory ({:.2f} GiB). Reduce n_bath or g2_max_block_dim, or use a node with more\n"
+                  "  memory.\n".format(est['peak'] / gib, available / gib), file=sys.stderr, flush=True)
+
+
 def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims,
                       particle_numbers, eigvals, eigvecs, hamils, Cdags, Cs):
     """
@@ -914,6 +987,19 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
             timer.print()
             return
 
+    # Estimate of the memory
+    spin_conserve = bool(flag_spin_conserve)
+    n_keys = len(ph_keys(n_flavors, spin_conserve))
+    itemsize = 16 if any(np.iscomplexobj(hamils[N].data) for N in Ns if hamils[N] is not None) else 8
+    if g2_mode == 'box':
+        xloc_shape = (params['g2_num_wb'], 2 * params['g2_num_wf'], 2 * params['g2_num_wf'])
+    elif g2_mode == 'sparse':
+        xloc_shape = (np.load(params['g2_file_freqs']).shape[1],)
+    else:
+        xloc_shape = None
+    est = estimate_g2_memory(dims, Ns, n_flavors, itemsize, n_keys, xloc_shape, chiloc_num_wb > 0)
+    print_g2_memory(est, _available_memory())
+
     # Full diagonalization in each sector
     E_blocks, U_blocks = [], []
     for N in Ns:
@@ -946,9 +1032,8 @@ def calc_two_particle(params, n_sites, n_flavors, beta, flag_spin_conserve, dims
         cdag.append(BlockOperator(mats))
     c = [op.dagger() for op in cdag]
 
-    spin_conserve = bool(flag_spin_conserve)
     keys = ph_keys(n_flavors, spin_conserve)
-    g2_kwargs = dict(weight_threshold=weight_threshold)
+    g2_kwargs = dict(weight_threshold=weight_threshold, progress=True)
 
     # X_loc
     if g2_mode == 'box':
@@ -1019,6 +1104,7 @@ def calc_chiloc_krylov(params, n_flavors, beta, flag_spin_conserve, Ns, eigvals,
 
     keys = ph_keys(n_flavors, bool(flag_spin_conserve))
     chiloc = chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=weight_threshold,
+                              progress=True,
                               rtol=params.get('chiloc_rtol', 1e-10),
                               cut_weight=params.get('chiloc_weight_threshold', 1e-6))
     np.save("chiloc_keys", np.array(keys, dtype=int).reshape(-1, 4))

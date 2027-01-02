@@ -688,3 +688,29 @@ def test_blas_env(monkeypatch):
     assert blas_env(omp_num_threads=2)['OMP_NUM_THREADS'] == '2'
     with pytest.raises(ValueError):
         blas_env(omp_num_threads=0)
+
+
+def test_g2_memory_estimate():
+    from dcore.impurity_solvers.scipy_sparse_main import estimate_g2_memory
+    dims = [1, 4, 6, 4, 1]
+    est = estimate_g2_memory(dims, [1, 2, 3], 4, 8, 10, xloc_shape=(2, 4, 4), chiloc=True, max_elements=100)
+    assert est['eigenvectors'] == (16 + 36 + 16) * 8
+    assert est['diagonalization'] == 3 * 36 * 8
+    assert est['operators'] == 4 * (4 * 6 + 6 * 4) * 8
+    assert est['chi_loc operators'] == 16 * (16 + 36 + 16) * 8
+    assert est['X_loc result'] == 10 * 32 * 16
+    assert est['temporary'] == 4 * 100 * 16 + 3 * 36 * 8
+    assert est['peak'] == est['in use'] + est['eigenvectors'] + (
+        est['operators'] + est['chi_loc operators'] + est['X_loc result'] + est['temporary'])
+    # complex Hamiltonian: c and c^+ are stored separately
+    assert estimate_g2_memory(dims, [1, 2, 3], 4, 16, 10)['operators'] == 2 * 4 * 48 * 16
+
+
+def test_g2_progress(capsys):
+    """Progress and remaining time of X_loc"""
+    s = _solve(*(_anderson(2.0, -1.0, [0.5], [0.3])), beta=5.0)
+    keys = ph_keys(2, True)
+    xloc_ph_box(s['eig'], s['cdag'], s['c'], keys, 2, 1, progress=True)
+    out = capsys.readouterr().out
+    assert "X_loc components: {}/{} done".format(len(keys), len(keys)) in out
+    assert "remaining about" in out

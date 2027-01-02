@@ -77,6 +77,26 @@ from itertools import permutations
 # --------------------------------------------------------------------------
 # Data structures
 
+class _Progress(object):
+    """Print the progress and the estimated remaining time about every 10% of n items"""
+
+    def __init__(self, label, n, enabled=True):
+        import time
+        self._time = time.time
+        self.label, self.n, self.done, self.enabled = label, n, 0, enabled and n > 0
+        self.t0 = self._time()
+        self.step = max(1, n // 10)
+
+    def update(self):
+        self.done += 1
+        if not self.enabled or (self.done % self.step != 0 and self.done != self.n):
+            return
+        elapsed = self._time() - self.t0
+        remaining = elapsed / self.done * (self.n - self.done)
+        print("  {}: {}/{} done, elapsed {:.1f} s, remaining about {:.1f} s".format(
+            self.label, self.done, self.n, elapsed, remaining), flush=True)
+
+
 class BlockOperator(object):
     """
     Operator that maps each block to at most one block.
@@ -625,10 +645,12 @@ def xloc_ph(eig, cdag, c, keys, wb, wf1, wf2, **kwargs):
     m_nup = 2 * np.asarray(wf2).ravel() + 1
     m_om = 2 * wb
     freqs = np.array([-m_nu, m_nu + m_om, -m_nup - m_om])
+    progress = _Progress("X_loc components", len(keys), kwargs.pop('progress', False))
     out = {}
     for (p, q, r, s) in keys:
         F = four_point_gf(eig, [cdag[p], c[q], cdag[s], c[r]], freqs, **kwargs)
         out[(p, q, r, s)] = (F / eig.beta).reshape(shape)
+        progress.update()
     return out
 
 
@@ -645,10 +667,12 @@ def xloc_ph_box(eig, cdag, c, keys, num_wf, num_wb, **kwargs):
     m_om = 2 * np.arange(num_wb)
     # A1 = c^+_p: -nu,  A2 = c_q: nu + Omega,  A3 = c^+_s: -nu' - Omega,  A4 = c_r
     forms = [(-1, 0, 0), (1, 0, 1), (0, -1, -1)]
+    progress = _Progress("X_loc components", len(keys), kwargs.pop('progress', False))
     out = {}
     for (p, q, r, s) in keys:
         F = four_point_gf_box(eig, [cdag[p], c[q], cdag[s], c[r]], forms, m_nu, m_nu, m_om, **kwargs)
         out[(p, q, r, s)] = F / eig.beta
+        progress.update()
     return out
 
 
@@ -718,7 +742,7 @@ def _krylov_solve(solver, A, b, x0, rtol, maxiter):
 
 
 def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-10,
-                     rtol=1e-10, maxiter=None, max_elements=4000000, cut_weight=1e-6):
+                     rtol=1e-10, maxiter=None, max_elements=4000000, cut_weight=1e-6, progress=False):
     """
     Local susceptibility chi_loc (connected part, see chiloc_ph) from the computed low-lying
     eigenstates of each particle-number sector and linear equations for the rest.
@@ -753,6 +777,7 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
                  degenerate states not computed); an error is raised if the highest computed state of
                  such a sector has a larger weight (the states not computed may then be relevant).
                  None: all computed states are used and there is no check.
+    progress : print the progress and the estimated remaining time
 
     Returns
     -------
@@ -804,6 +829,9 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
         return out
 
     n_solves = 0
+    n_initial = sum(int(np.count_nonzero(eig.weights[b] > weight_threshold)) for b, sec in enumerate(sectors)
+                    if sec['V'].shape[1] < sec['H'].shape[0])
+    progress = _Progress("chi_loc (Krylov) initial states", n_initial, progress)
     for b, sec in enumerate(sectors):
         H, V = sec['H'], sec['V']
         dim = H.shape[0]
@@ -883,6 +911,7 @@ def chiloc_ph_krylov(beta, sectors, pair_op, keys, num_wb, weight_threshold=1e-1
                         val[iw] += w_n * np.vdot(ra, xa[iw, +1])
                     if xb is not None and rb is not None:
                         val[iw] += w_n * np.vdot(rb, xb[iw, sm])
+            progress.update()
     print(" chi_loc (Krylov): {} linear solves".format(n_solves), flush=True)
     return out
 
